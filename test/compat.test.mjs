@@ -415,3 +415,42 @@ test('detectRuntimeInfo: the desktop runtime manifest wins over other candidates
   assert.equal(info.version, '9.9.9')
   assert.ok(info.source.endsWith(join('app.asar', 'dsh', 'package.json')), info.source)
 })
+
+/** A Cordis host context: reading an undeclared service throws instead of returning undefined. */
+function cordisContext(declared = {}) {
+  return new Proxy(declared, {
+    get(target, key) {
+      if (key in target) return target[key]
+      if (key === 'then' || key === 'toJSON') return undefined
+      throw new Error('cannot get property "' + String(key) + '" without inject')
+    },
+  })
+}
+
+test('compatSnapshot: a Cordis context that throws on undeclared services still audits', async (t) => {
+  // Regression: runtimeCandidates() read ctx.profileDir directly, which throws on a
+  // real host, so /state.compat was null and /compat crashed with an internal error.
+  const profile = await tempDir(t)
+  await writePackage(
+    profile,
+    { name: '@deepseek-ai/dsh-mcp-client', version: '0.2.1-rc.3', peerDependencies: { '@deepseek-ai/dsh': '0.2.1-rc.3' } },
+    { '@deepseek-ai/dsh-mcp-client': '0.2.1-rc.3' },
+  )
+  const snapshot = await compatSnapshot(cordisContext({}), profile, { runtimeVersion: RUNTIME })
+  assert.equal(snapshot.runtime, RUNTIME)
+  assert.equal(snapshot.ok, false)
+  assert.equal(snapshot.issues.length, 1)
+  assert.equal(snapshot.issues[0].name, '@deepseek-ai/dsh-mcp-client')
+})
+
+test('compatSnapshot: a Cordis context with a matching profile reports ok', async (t) => {
+  const profile = await tempDir(t)
+  await writePackage(
+    profile,
+    { name: '@deepseek-ai/dsh-mcp-client', version: '0.2.2-rc.1', peerDependencies: { '@deepseek-ai/dsh': '0.2.2-rc.1' } },
+    { '@deepseek-ai/dsh-mcp-client': '0.2.2-rc.1' },
+  )
+  const snapshot = await compatSnapshot(cordisContext({}), profile, { runtimeVersion: RUNTIME })
+  assert.equal(snapshot.ok, true)
+  assert.deepEqual(snapshot.issues, [])
+})

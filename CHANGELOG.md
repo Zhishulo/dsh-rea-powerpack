@@ -4,6 +4,29 @@
 
 - 无。
 
+## 0.1.6 — 修复真宿主上的兼容性审计（Cordis 上下文取值）
+
+0.1.5 的审计在测试和纯 Node 下通过，但在真实 Cordis 宿主里 `runtimeCandidates()` 直接读取
+`ctx.profileDir` / `ctx.profileContext`。Cordis 上下文对**未声明 inject 的服务**是抛错的
+（`cannot get property "profileDir" without inject`），于是：`/state.compat` 恒为 `null`
+（异常被 `describeState` 的 try/catch 吞掉），`GET /compat` 直接返回内部错误对象——
+诊断能力在真机上等于失效。
+
+### 修复
+
+- `lib/compat.js`：新增 `readContext(ctx, key)`，所有宿主上下文取值走 try/catch；
+  `runtimeCandidates(ctx, profileDir)` 优先使用调用方已解析好的 profile 目录，再回退上下文；
+  `detectRuntimeInfo(ctx, explicit, profileDir)` 透传该目录。
+- `lib/index.js`：`GET /compat` 增加兜底——审计失败时返回 `ok: null` 的降级快照（附 `error.code/message`），
+  不再让诊断接口自身 500。
+- 回归测试：用「读取未声明属性即抛错」的 Proxy 模拟 Cordis 上下文，覆盖有/无 issue 两条路径
+  （`test/compat.test.mjs`，26 个测试）。
+
+### 已知限制
+
+- 运行时版本靠 `process.resourcesPath`（Electron 进程）或可解析的 `@deepseek-ai/dsh-app-boot` 探测；
+  两者都不可得时如实报 `runtime: null`、`ok: null`，不猜测。
+
 ## 0.1.5 — 适配 DSH 0.2.2 的插件兼容性预检（含诊断横幅）
 
 DSH `0.2.2-rc.1` 起，`@deepseek-ai/dsh-app-boot` 在组合 loader 之前新增「插件兼容性预检」：某一行解析到的
