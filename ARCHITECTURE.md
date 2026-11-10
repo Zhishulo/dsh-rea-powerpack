@@ -1,4 +1,4 @@
-# dsh-rea-powerpack — 架构与实现契约 (v0.1.4)
+# dsh-rea-powerpack — 架构与实现契约 (v0.1.5)
 
 > 这份文档是**实现契约**：三个并行开发者（core / ui / docs+test）按它写代码，不靠口头约定。
 > 任何偏离契约的改动必须先在 PR 里改这份文档。
@@ -27,6 +27,7 @@ rea-powerpack/
 │   ├── engines.js              # 引擎检测/安装/校验/环境变量合成
 │   ├── pin.js                  # 版本 pin、registry 查询、影子预检、升级/回滚
 │   ├── reload.js               # MCP 行热重载（带 patch 文件快照护栏）
+│   ├── compat.js               # DSH 兼容性审计（复刻宿主预检规则 + 运行时版本探测）
 │   ├── rea-mcp.mjs             # MCP 启动器：合成 env → 解析 pin → 进程内 import rea.mjs
 │   └── client.js               # 浏览器半边（lazy-CJS bundle，无构建步骤）
 ├── docs/                       # ENGINES.md / UPDATES.md / TROUBLESHOOTING.md
@@ -61,7 +62,8 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 
 | 方法 | 路径 | 请求 | 响应（成功） |
 |---|---|---|---|
-| GET | `/state` | — | `{ self:{name,version}, profileDir, writable, rea:{installed,pinned,requested,pinnedAt,pinnedFrom,source,latestKnown,checkedAt,retained:{from,at}|null,enginesWarning}`, `engines:[EngineStatus]`, `settings:{updatePolicy,engineRoot}`, `mcp:{rowId,present,disabled}`, `conflict:{kind,detail}|null`, `doctor:{stale,lastAt,toolCount,availableGroups,totalGroups}`, `host:{platform,node,javaHome,ghidraDir}`, `catalogVersion`, `patch:{…}`, `lastOps:[{at,level,event,detail}]` }` |
+| GET | `/state` | — | `{ self:{name,version}, profileDir, writable, rea:{installed,pinned,requested,pinnedAt,pinnedFrom,source,latestKnown,checkedAt,retained:{from,at}|null,enginesWarning}`, `engines:[EngineStatus]`, `settings:{updatePolicy,engineRoot}`, `mcp:{rowId,present,disabled}`, `conflict:{kind,detail}|null`, `doctor:{stale,lastAt,toolCount,availableGroups,totalGroups,compatOk}`,
+  `compat:{runtime,runtimeSource,ok,issues,checkedAt,rows}`（探测失败也不得让 /state 500）, `host:{platform,node,javaHome,ghidraDir}`, `catalogVersion`, `patch:{…}`, `lastOps:[{at,level,event,detail}]` }` |
 | POST | `/check` | — | `{ latest, checkedAt, policy }` |
 | POST | `/update` | `{version?}` | `{ ok, from, to, preflight:{serverVersion,toolCount}, reload:{ok,mode:'hot'|'restart-required',reason?} }` |
 | POST | `/pin` | `{version}` | 同 /update |
@@ -70,10 +72,11 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 | POST | `/engines/install` | `{id}` | `{ ok, engine:EngineStatus }` |
 | POST | `/engines/uninstall` | `{id}` | `{ ok, engines }` |
 | POST | `/engines/import` | `{path}` | `{ ok, imported, engines }` |
-| GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, gaps:[{reason,remedy,count,tools[]}] }` |
+| GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, gaps:[{reason,remedy,count,tools[]}], compatOk:boolean }`（`compatOk` 只告警，不参与 fatal 判定） |
+| GET | `/compat` | — | `{ version, runtime, runtimeSource, ok, issues:[{name,version,requirements,remedy}], checkedAt, dependencies, reloadFirst, advice, rows:[{id,name,version,disabled,reason,requirements}] }` |
 | POST | `/reload` | — | `{ ok, mode, reason?, restoredPatch:boolean }` |
 | POST | `/import-pin` | `{path?}` | `{ ok, pin }` |
-| GET | `/report` | — | `text/markdown; charset=utf-8` 诊断报告 |
+| GET | `/report` | — | `text/markdown; charset=utf-8` 诊断报告（含 `## DSH compatibility` 段；MCP 行被禁用时写明 reason/requirements） |
 
 `EngineStatus = { id, name, tier, status, version, path, envVar, remedy, installable, managed, probeOutput?, docs?, notes? }`（`installable`=本插件能否替用户装，`managed`=装在 powerpackHome 下而非外部）
 `status ∈ ok | missing | broken | unsupported_host | requires_dependency | external_ok | external_missing`
@@ -168,6 +171,34 @@ export async function reloadMcpRow(ctx, rowId, opts): {ok, mode:'hot'|'restart-r
 ```
 规则：先快照 `<profile>/cordis.patch.yml` 字节 + mtime → `ctx.loader.update(rowId,{disabled:true})` → `ctx.loader.update(rowId,{disabled:false})` → 等 ≤15s 观察 `internal/plugin` 事件里该 row 的 fiber 重建 → 复检 patch 字节，若被 loader 改动则写回快照（`restoredPatch:true`）。任何一步失败 → `{ok:false, mode:'restart-required'}`，绝不谎报热重载成功。
 
+### lib/compat.js
+```js
+export const COMPAT_VERSION = 1
+export function parseVersion(text)                 // { major, minor, patch, prerelease[], text } | null
+export function formatVersion(version)
+export function compareVersions(left, right)
+export function parseRange(range)
+export function satisfies(version, range, options)
+export function evaluateCompat(manifest, runtimeVersion)   // { name, version, runtimeVersion, ok, requirements }
+export async function auditProfile(profileDir, runtimeVersion, options)
+export function auditRows(rows, options)                   // rows 可以是数组或 generator
+export function runtimeCandidates(ctx)                     // 候选 manifest 路径，按权威性排序
+export async function detectRuntimeInfo(ctx, explicit)     // { version, source } | { null, null }
+export async function detectRuntimeVersion(ctx, explicit)
+export async function compatSnapshot(ctx, profileDir, options) // HTTP 层一次算完
+```
+`CompatIssue = { name, version, requirements, remedy }`，`CompatRow = { id, name, version, disabled, reason, requirements }`，
+`reason ∈ incompatible_requirements | disabled_by_host | requirements_unmet | null`。
+
+判定规则必须与宿主**一致**（否则诊断会把没问题的包报成问题）：`engines.dsh` 存在时只用它，否则
+`peerDependencies` 里所有以 `@deepseek-ai/dsh` 开头的项都要满足运行时版本（`semver.satisfies(...,
+{ includePrerelease: true })`）；`workspace:^` / `workspace:~` / `workspace:*` 视为运行时版本。
+宿主升级若改判定，先对齐宿主实现再同步这里，`test/compat.test.mjs` 用真值表钉住行为。
+
+运行时版本探测多路兜底（**绝不猜**，拿不到就 `version: null` 并让上层报 compat unknown）：
+`resources/app.asar/dsh/package.json`（桌面版，校验 `name` 确实是运行时包）→ `resources/app.asar.unpacked`
+→ 可解析到的 `@deepseek-ai/dsh-app-boot/package.json` → `electron.app.getVersion()`。纯 Node 下第一条读不到 asar，
+会落到源码 checkout 的 app-boot，这也是为什么它必须校验包名。
 ### lib/rea-mcp.mjs
 argv: `<profileDir> mcp`。行为：`powerpackHome()` → `composeEnv` → 应用到 `process.env` → `createRequire(profileDir/package.json).resolve('rea-agents/scripts/rea.mjs')` → `process.argv` 改写 → `await import(pathToFileURL(resolved))`。
 - pin 缺失：stderr 打印 `rea-powerpack: rea-agents is not installed in <profile>; open Settings → REA Powerpack → Install` 并 exit 1；
@@ -187,6 +218,7 @@ export default { name, inject, apply }
 - row 状态：`ctx.loader?.entries?.()`（**cordis 里是 generator**，必须 `Array.from` 物化；`Array.isArray` 判空会让 /state 永远 present:false、/reload 永远 restart-required）；`Entry.id` 带父前缀（`parentId:childId`），匹配要允许 `endsWith(':'+id)`；`Entry.disabled` 是 getter（会求值 `!!js`），取值必须 try/catch。以此找 `rea-powerpack-mcp`；`conflict`：若同时存在 `rea-agents-mcp`（dsh-rea-agents）→ `{kind:'server_name_conflict', detail:'dsh-rea-agents'}`
 - 后台任务：`setInterval`（`ctx.effect` 清理）按 `checkIntervalHours` 查新；`updatePolicy:'auto-idle'` 时**只在最近 10 分钟无活动**才升级——用 `ctx.get('agentLoop')`/session 活动时间不可靠，v0.1 判定规则简化为：距上次 `/state` 或任何 API 调用 >10 分钟且 `now - lastReload > 10min`；不满足则只置 `latestKnown` 并发通知。
 - 所有 pnpm 调用走 `execFile`，`cwd = profileDir`，`maxBuffer = 16MB`，超时 `INSTALL_TIMEOUT_MS = 15min`；不得使用 `shell:true`。
+- 兼容性诊断：`/state.compat` 用 `compatSnapshot(ctx, profileDir, { rows: ctx.loader?.entries?.() })` 算（`ctx` 原样传，`runtimeCandidates` 要用它探 profile 路径），整体 try/catch——manifest 读坏、Electron 外运行时都必须降级成 `compat: null` 而不是 500。`/doctor` 附 `compatOk`，`/report` 单列一段。**不要**替用户改 profile 依赖，只给可复制的 remedy。
 
 ## 6. cordis.patch.yml 契约（core 负责，语义不得改）
 
@@ -223,6 +255,7 @@ export default { name, inject, apply }
 - 分区顺序：**① 概览行 → ② 引擎矩阵 → ③ REA 版本与更新 → ④ 能力体检 → ⑤ 维护（热重载/导入 pin/导出报告）**。
 - 交互必须给出三态：进行中（按钮 disabled + 文案）、成功（具体数字/版本）、失败（`error.code` 翻译 + 可展开 detail）。
 - i18n：client 自带 `DICT = { zh: {...}, en: {...} }`，key 集合必须完全一致（test 会校验）。语言选择：跟随界面 + 下拉 zh/en，存 localStorage `rea-powerpack.locale`。
+- 兼容性横幅：仅 `compat.ok === false` 显示，逐条列 `包名@当前版本`、未满足的 requirement、`已被预检禁用` 标记、可复制的 pnpm remedy，并提示先 `POST /reload`（返回 `restart-required` 才重启）。`ok === true` 或宿主没有 `compat` 字段时**完全静默**（旧宿主不能出现空横幅），且与旧的「MCP 行被禁用」灰条去重。数据先读 `/state.compat`，缺失时静默回退 `GET /compat`。
 - 严禁直接 fetch 非 `/rea-powerpack` 前缀的路由；严禁在浏览器里拼 pnpm 命令。
 
 ## 8. 测试与 CI（docs+test 负责，core 必须让其通过）
@@ -234,5 +267,5 @@ export default { name, inject, apply }
 
 ## 9. 版本与发布
 
-- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。语义化：新增引擎=minor，修复=patch，破坏契约=major。
+- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检：新增 `lib/compat.js`、`GET /compat`、`/state.compat`、`/doctor.compatOk`、`/report` 兼容性段与客户端横幅（宿主预检把 peer 不匹配的 loader 行静默 `disabled`，本插件负责把原因翻译成人话并给 remedy）。语义化：新增引擎=minor，修复=patch，破坏契约=major。
 - 发布：源码仓库 `github.com/Zhishulo/dsh-rea-powerpack`（public，CI 4 腿全绿，tag `v0.1.3`）。npm：`registry.npmjs.org/dsh-rea-powerpack` 已发布（首版 `0.1.3`，用 granular access token + bypass 2FA）。安装走包名：桌面版 UI 填 `dsh-rea-powerpack`，web/tui `dsh plugin --profile web add dsh-rea-powerpack`（CLI 实际转发 pnpm）。发布后约 90 秒 packument 才可见，期间重发会得到 `409 Cannot publish over previously staged version`，属正常。

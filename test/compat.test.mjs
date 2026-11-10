@@ -1,0 +1,417 @@
+// Compatibility audit: the host preflight disables profile plugins whose peer
+// requirements do not match the running DSH runtime. These tests pin the
+// replicated rule set, the profile audit and the Loader row explanation.
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  COMPAT_VERSION,
+  auditProfile,
+  auditRows,
+  compatSnapshot,
+  compareVersions,
+  detectRuntimeInfo,
+  evaluateCompat,
+  formatVersion,
+  parseVersion,
+  satisfies,
+} from '../lib/compat.js'
+
+const RUNTIME = '0.2.2-rc.1'
+
+async function tempDir(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'rea-powerpack-compat-'))
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+  return dir
+}
+
+async function writeJson(file, value) {
+  await mkdir(join(file, '..'), { recursive: true })
+  await writeFile(file, JSON.stringify(value, null, 2) + '\n', 'utf8')
+}
+
+/** profile/package.json + profile/node_modules/<name>/package.json */
+async function writePackage(profile, manifest, dependencies) {
+  if (dependencies) await writeJson(join(profile, 'package.json'), { name: 'profile', dependencies: dependencies })
+  if (manifest) await writeJson(join(profile, 'node_modules', manifest.name, 'package.json'), manifest)
+}
+
+// ------------------------------------------------------------------ versions --
+
+test('versions: parse, format and order including prereleases', () => {
+  const parsed = parseVersion('0.2.2-rc.1')
+  assert.equal(parsed.major, 0)
+  assert.equal(parsed.minor, 2)
+  assert.equal(parsed.patch, 2)
+  assert.deepEqual(parsed.prerelease, ['rc', 1])
+  assert.equal(formatVersion(parsed), '0.2.2-rc.1')
+  assert.equal(parseVersion('1.2').text, '1.2.0')
+  assert.equal(parseVersion('nope'), null)
+
+  assert.ok(compareVersions('0.2.2-rc.1', '0.2.2') < 0)
+  assert.ok(compareVersions('0.2.2-rc.2', '0.2.2-rc.1') > 0)
+  assert.ok(compareVersions('0.2.2-rc.10', '0.2.2-rc.9') > 0)
+  assert.equal(compareVersions('0.2.2-rc.1', '0.2.2-rc.1'), 0)
+  assert.ok(compareVersions('1.0.0', '0.9.9') > 0)
+})
+
+test('satisfies: prereleases participate in every range form', () => {
+  const cases = [
+    ['0.2.2-rc.1', '0.2.2-rc.1', true],
+    ['0.2.2-rc.1', '0.2.1-rc.3', false],
+    ['0.2.2-rc.1', '>=0.2.1-rc.3', true],
+    ['0.2.2-rc.1', '^0.2.1-rc.3', true],
+    ['0.2.2-rc.1', '~0.2.1-rc.3', true],
+    ['0.2.2-rc.1', '*', true],
+    ['0.2.2-rc.1', '0.2.x', true],
+    ['0.2.1-rc.3', '0.2.1', false],
+    ['0.2.2-rc.1', '>0.2.1-rc.3 <0.3.0', true],
+    ['0.2.2-rc.1', '>=0.2.1-rc.3 || >=9', true],
+    ['2.0.0', '^1.2.3', false],
+    ['1.9.0', '^1.2.3', true],
+  ]
+  for (const [version, range, expected] of cases) {
+    assert.equal(satisfies(version, range), expected, version + ' vs ' + range)
+  }
+})
+
+test('satisfies: invalid ranges are unmet instead of throwing', () => {
+  assert.equal(satisfies(RUNTIME, 'not a range'), false)
+  assert.equal(satisfies(RUNTIME, ''), false)
+  assert.equal(satisfies(RUNTIME, '   '), false)
+  assert.equal(satisfies(RUNTIME, null), false)
+  assert.equal(satisfies('garbage', '*'), false)
+})
+
+test('satisfies: standard prerelease exclusion when includePrerelease is false', () => {
+  assert.equal(satisfies('1.2.3-rc.1', '>=1.0.0', { includePrerelease: false }), false)
+  assert.equal(satisfies('1.2.3-rc.1', '>=1.0.0'), true)
+  assert.equal(satisfies('1.2.3-rc.1', '>=1.2.3-rc.0', { includePrerelease: false }), true)
+})
+
+// --------------------------------------------------------------- host rules --
+
+test('evaluateCompat: an own engines.dsh range decides alone', () => {
+  // semver reads '^0.2.2' as >=0.2.2 <0.3.0, so the 0.2.2-rc.1 runtime is below
+  // it even with prereleases enabled. The peers must not be consulted at all.
+  const unmet = evaluateCompat(
+    {
+      name: '@deepseek-ai/dsh-mcp-client',
+      version: '0.2.2-rc.1',
+      engines: { dsh: '^0.2.2' },
+      peerDependencies: { '@deepseek-ai/dsh-tools': RUNTIME },
+    },
+    RUNTIME,
+  )
+  assert.equal(unmet.ok, false)
+  assert.deepEqual(unmet.requirements, { 'engines.dsh': '^0.2.2' })
+
+  const met = evaluateCompat(
+    {
+      name: '@deepseek-ai/dsh-mcp-client',
+      version: '0.2.2-rc.1',
+      engines: { dsh: '>=0.2.1-rc.3' },
+      peerDependencies: { '@deepseek-ai/dsh-tools': '0.0.1' },
+    },
+    RUNTIME,
+  )
+  assert.equal(met.ok, true)
+  assert.deepEqual(met.requirements, {})
+  assert.equal(met.runtimeVersion, RUNTIME)
+})
+
+test('evaluateCompat: an unmet engines.dsh is the only requirement', () => {
+  const result = evaluateCompat(
+    { name: 'x', version: '1.0.0', engines: { dsh: '>=0.3.0' }, peerDependencies: { '@deepseek-ai/dsh-tools': RUNTIME } },
+    RUNTIME,
+  )
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.requirements, { 'engines.dsh': '>=0.3.0' })
+})
+
+test('evaluateCompat: peers restricted to the DSH runtime', () => {
+  const manifest = {
+    name: '@deepseek-ai/dsh-mcp-client',
+    version: '0.2.2-rc.1',
+    peerDependencies: {
+      '@deepseek-ai/dsh': '^0.2.1',
+      '@deepseek-ai/dsh-tools': '0.2.2-rc.1',
+      '@deepseek-ai/cordis': '~4.1.0',
+      react: '^18.0.0',
+    },
+  }
+  assert.equal(evaluateCompat(manifest, RUNTIME).ok, true)
+  assert.deepEqual(evaluateCompat(manifest, RUNTIME).requirements, {})
+})
+
+test('evaluateCompat: one mismatched peer is reported by name', () => {
+  const manifest = {
+    name: '@deepseek-ai/dsh-mcp-client',
+    version: '0.2.2-rc.1',
+    peerDependencies: {
+      '@deepseek-ai/dsh-tools': RUNTIME,
+      '@deepseek-ai/dsh-llm': '0.2.1-rc.3',
+    },
+  }
+  const result = evaluateCompat(manifest, RUNTIME)
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.requirements, { '@deepseek-ai/dsh-llm': '0.2.1-rc.3' })
+})
+
+test('evaluateCompat: the 0.2.1-rc.3 profile is incompatible with 0.2.2-rc.1', () => {
+  const old = {
+    name: '@deepseek-ai/dsh-mcp-client',
+    version: '0.2.1-rc.3',
+    peerDependencies: {
+      '@deepseek-ai/dsh-attachment': '0.2.1-rc.3',
+      '@deepseek-ai/dsh-tools': '0.2.1-rc.3',
+      '@deepseek-ai/cordis': '~4.1.0',
+    },
+  }
+  const result = evaluateCompat(old, RUNTIME)
+  assert.equal(result.ok, false)
+  assert.deepEqual(Object.keys(result.requirements).sort(), [
+    '@deepseek-ai/dsh-attachment',
+    '@deepseek-ai/dsh-tools',
+  ])
+})
+
+test('evaluateCompat: workspace ranges mean the running runtime', () => {
+  for (const range of ['workspace:*', 'workspace:^', 'workspace:~']) {
+    const result = evaluateCompat({ peerDependencies: { '@deepseek-ai/dsh-tools': range } }, RUNTIME)
+    assert.equal(result.ok, true, range)
+  }
+})
+
+test('evaluateCompat: invalid requirement ranges are unmet, never fatal', () => {
+  const result = evaluateCompat({ peerDependencies: { '@deepseek-ai/dsh-tools': 'not a range' } }, RUNTIME)
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.requirements, { '@deepseek-ai/dsh-tools': 'not a range' })
+})
+
+test('evaluateCompat: malformed requirement fields throw like the host', () => {
+  assert.throws(() => evaluateCompat({ peerDependencies: { '@deepseek-ai/dsh': 5 } }, RUNTIME), TypeError)
+  assert.throws(() => evaluateCompat({ engines: 'nope' }, RUNTIME), TypeError)
+  assert.throws(() => evaluateCompat({ engines: { dsh: 5 } }, RUNTIME), TypeError)
+  assert.throws(() => evaluateCompat({}, 'not-semver'), TypeError)
+})
+
+// ------------------------------------------------------------ profile audit --
+
+test('auditProfile: only installed packages with unmet requirements are issues', async (t) => {
+  const profile = await tempDir(t)
+  await writePackage(profile, null, {
+    '@deepseek-ai/dsh-mcp-client': '0.2.2-rc.1',
+    '@deepseek-ai/dsh-tools': RUNTIME,
+    '@deepseek-ai/dsh-not-installed': '0.2.2-rc.1',
+  })
+  await writePackage(profile, {
+    name: '@deepseek-ai/dsh-mcp-client',
+    version: '0.2.2-rc.1',
+    peerDependencies: { '@deepseek-ai/dsh-tools': '0.2.1-rc.3' },
+  })
+  await writePackage(profile, {
+    name: '@deepseek-ai/dsh-tools',
+    version: RUNTIME,
+    peerDependencies: { '@deepseek-ai/dsh-llm': RUNTIME },
+  })
+
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.ok, false)
+  assert.equal(audit.runtime, RUNTIME)
+  assert.equal(audit.dependencies, 3)
+  assert.equal(audit.issues.length, 1)
+  const issue = audit.issues[0]
+  assert.equal(issue.name, '@deepseek-ai/dsh-mcp-client')
+  assert.equal(issue.version, '0.2.2-rc.1')
+  assert.deepEqual(issue.requirements, { '@deepseek-ai/dsh-tools': '0.2.1-rc.3' })
+  assert.match(issue.remedy, /^pnpm add --save-exact /)
+  assert.ok(issue.remedy.includes('@deepseek-ai/dsh-mcp-client@' + RUNTIME))
+  assert.ok(typeof audit.checkedAt === 'string' && !Number.isNaN(Date.parse(audit.checkedAt)))
+})
+
+test('auditProfile: third-party dependencies are read but never reported', async (t) => {
+  const profile = await tempDir(t)
+  await writePackage(profile, null, { 'some-plugin': '^1.0.0' })
+  await writePackage(profile, {
+    name: 'some-plugin',
+    version: '1.0.0',
+    peerDependencies: { react: '^18.0.0' },
+  })
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.ok, true)
+  assert.deepEqual(audit.issues, [])
+})
+
+test('auditProfile: a profile without package.json is compatible', async (t) => {
+  const profile = await tempDir(t)
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.ok, true)
+  assert.deepEqual(audit.issues, [])
+  assert.equal(audit.dependencies, 0)
+})
+
+test('auditProfile: an unknown runtime reports ok null instead of failing', async (t) => {
+  const profile = await tempDir(t)
+  await writePackage(profile, null, { '@deepseek-ai/dsh-tools': RUNTIME })
+  await writePackage(profile, {
+    name: '@deepseek-ai/dsh-tools',
+    version: RUNTIME,
+    peerDependencies: { '@deepseek-ai/dsh-llm': '99.0.0' },
+  })
+  const audit = await auditProfile(profile, null)
+  assert.equal(audit.ok, null)
+  assert.equal(audit.runtime, null)
+  assert.deepEqual(audit.issues, [])
+})
+
+test('auditProfile: the remedy can name the pnpm store from .npmrc', async (t) => {
+  const profile = await tempDir(t)
+  await writePackage(profile, null, { '@deepseek-ai/dsh-mcp-client': '0.2.2-rc.1' })
+  await writePackage(profile, {
+    name: '@deepseek-ai/dsh-mcp-client',
+    version: '0.2.2-rc.1',
+    peerDependencies: { '@deepseek-ai/dsh-tools': '0.2.1-rc.3' },
+  })
+  await writeFile(join(profile, '.npmrc'), 'registry=https://example.test/\nstore-dir=D:/pnpm-store/v10\n', 'utf8')
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.issues.length, 1)
+  assert.ok(audit.issues[0].remedy.includes('--store-dir "D:/pnpm-store/v10"'))
+})
+
+test('auditProfile: the remedy prefers the newest pnpm store layout', async (t) => {
+  const profile = await tempDir(t)
+  const fakeHome = await tempDir(t)
+  const dataRoot = await tempDir(t)
+  await writePackage(profile, null, { '@deepseek-ai/dsh-mcp-client': '0.2.2-rc.1' })
+  await writePackage(profile, {
+    name: '@deepseek-ai/dsh-mcp-client',
+    version: '0.2.2-rc.1',
+    peerDependencies: { '@deepseek-ai/dsh-tools': '0.2.1-rc.3' },
+  })
+  // pnpm keeps introducing layouts (v11 on the dev machine); the newest v* wins
+  // over a hard-coded list, otherwise --store-dir is wrong and pnpm fails with
+  // ERR_PNPM_UNEXPECTED_STORE.
+  const storeBase = join(dataRoot, 'pnpm', 'store')
+  await mkdir(join(storeBase, 'v9'), { recursive: true })
+  await mkdir(join(storeBase, 'v11'), { recursive: true })
+
+  const keys = ['LOCALAPPDATA', 'XDG_DATA_HOME', 'USERPROFILE', 'HOME', 'PNPM_STORE_DIR']
+  const saved = {}
+  for (const key of keys) saved[key] = process.env[key]
+  process.env.LOCALAPPDATA = dataRoot
+  process.env.XDG_DATA_HOME = dataRoot
+  process.env.USERPROFILE = fakeHome
+  process.env.HOME = fakeHome
+  delete process.env.PNPM_STORE_DIR
+  t.after(() => {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key]
+      else process.env[key] = saved[key]
+    }
+  })
+
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.issues.length, 1)
+  assert.ok(
+    audit.issues[0].remedy.includes('--store-dir "' + join(storeBase, 'v11') + '"'),
+    audit.issues[0].remedy,
+  )
+})
+
+// ------------------------------------------------------------- loader rows --
+
+test('auditRows: new-style options.disabled rows explain themselves', () => {
+  const issues = [
+    {
+      name: '@deepseek-ai/dsh-mcp-client',
+      version: '0.2.1-rc.3',
+      requirements: { '@deepseek-ai/dsh-tools': '0.2.1-rc.3' },
+    },
+  ]
+  const rows = [
+    {
+      id: 'include:rea-powerpack-mcp',
+      options: { name: '@deepseek-ai/dsh-mcp-client', disabled: true },
+    },
+    { id: 'other', options: { name: '@deepseek-ai/dsh-market' }, disabled: true },
+    { id: 'plain', options: { name: 'dsh-rea-powerpack' } },
+  ]
+  const audited = auditRows(rows, { issues: issues })
+  assert.equal(audited.length, 2)
+  assert.equal(audited[0].id, 'include:rea-powerpack-mcp')
+  assert.equal(audited[0].disabled, true)
+  assert.equal(audited[0].reason, 'incompatible_requirements')
+  assert.deepEqual(audited[0].requirements, { '@deepseek-ai/dsh-tools': '0.2.1-rc.3' })
+  assert.equal(audited[1].reason, 'disabled_by_host')
+  assert.equal(audited[1].requirements, null)
+})
+
+test('auditRows: legacy entry.disabled and generators are accepted', () => {
+  function* entries() {
+    yield { id: 'legacy', name: '@deepseek-ai/dsh-tools', disabled: true }
+  }
+  const audited = auditRows(entries(), {})
+  assert.equal(audited.length, 1)
+  assert.equal(audited[0].disabled, true)
+  assert.equal(audited[0].reason, 'disabled_by_host')
+})
+
+test('compatSnapshot: combines the runtime, the audit and the rows', async (t) => {
+  const profile = await tempDir(t)
+  const snapshot = await compatSnapshot(
+    {},
+    profile,
+    {
+      runtimeVersion: RUNTIME,
+      rows: [{ id: 'include:rea-powerpack-mcp', options: { name: '@deepseek-ai/dsh-mcp-client', disabled: true } }],
+    },
+  )
+  assert.equal(snapshot.version, COMPAT_VERSION)
+  assert.equal(snapshot.runtime, RUNTIME)
+  assert.equal(snapshot.runtimeSource, 'explicit')
+  assert.equal(snapshot.ok, true)
+  assert.deepEqual(snapshot.issues, [])
+  assert.equal(typeof snapshot.checkedAt, 'string')
+  assert.equal(snapshot.rows.length, 1)
+  assert.equal(snapshot.rows[0].disabled, true)
+  assert.equal(snapshot.rows[0].reason, 'disabled_by_host')
+  // A restart is not the first remedy: reload re-runs the host preflight.
+  assert.equal(snapshot.reloadFirst, true)
+  assert.match(snapshot.advice, /POST \/rea-powerpack\/reload/)
+})
+
+test('detectRuntimeInfo: an explicit version wins and is reported as such', async () => {
+  const info = await detectRuntimeInfo({}, RUNTIME)
+  assert.deepEqual(info, { version: RUNTIME, source: 'explicit' })
+})
+
+test('detectRuntimeInfo: an explicit invalid version falls through instead of throwing', async () => {
+  const info = await detectRuntimeInfo({}, 'not-a-version')
+  assert.ok(info && typeof info === 'object')
+  assert.ok(info.version === null || typeof info.version === 'string')
+  assert.ok(info.source === null || typeof info.source === 'string')
+})
+
+test('detectRuntimeInfo: the desktop runtime manifest wins over other candidates', async (t) => {
+  const resources = await tempDir(t)
+  await writeJson(join(resources, 'app.asar', 'dsh', 'package.json'), {
+    name: '@deepseek-ai/dsh-desktop-runtime',
+    version: '9.9.9',
+  })
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+  Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true })
+  t.after(() => {
+    if (descriptor) Object.defineProperty(process, 'resourcesPath', descriptor)
+    else delete process.resourcesPath
+  })
+  const info = await detectRuntimeInfo({})
+  assert.equal(info.version, '9.9.9')
+  assert.ok(info.source.endsWith(join('app.asar', 'dsh', 'package.json')), info.source)
+})

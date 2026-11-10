@@ -12,7 +12,7 @@ Ghidra、JADX、WABT、frida 这些引擎得在这台机器上真的能跑。
 [![dsh market](https://img.shields.io/badge/dsh%20market-listed-2ea44f.svg)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Zhishulo__dsh-rea-powerpack.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](package.json)
-[![version](https://img.shields.io/badge/version-0.1.4-informational.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.1.5-informational.svg)](CHANGELOG.md)
 
 仓库：<https://github.com/Zhishulo/dsh-rea-powerpack> · npm：<https://www.npmjs.com/package/dsh-rea-powerpack>（源码、issue 与发行版都在这里）
 
@@ -33,6 +33,8 @@ dsh-rea-powerpack 干三件事：
 - **更新不赌运气**：新版本先在影子目录里握手体检（serverInfo 版本 + 工具数 ≥ 200），
   通过了才进配置档；进配置档后复检失败自动回滚，坏版本进 `withheldBuilds`。
 - **失败可解释**：所有错误走稳定错误码 + 中英双语文案；未知码原样显示，不吞。
+- **DSH 升级不静默断线**：DSH 的插件兼容性预检禁用了 MCP 行时，卡片顶部会亮红色横幅，
+  列出包名、当前版本、要求的版本和**可直接复制的 pnpm 修复命令**——不用再猜「工具为什么没了」。
 - **无构建步骤**：浏览器半边是 lazy-CJS（`window.__ModuleLoader__.load`），
   只用 React + 内联样式，配色跟随宿主主题变量。
 
@@ -75,7 +77,7 @@ REA_POWERPACK_HOME=/tmp/rea-empty node dev/verify-mcp.mjs --launcher "<repo>/lib
 要求 **Node >= 22.19.0**（REA 自身要求），DSH 桌面版 / web / tui 均可。
 
 > **发布状态**：已发布到 npm —— <https://www.npmjs.com/package/dsh-rea-powerpack>
-> （首版 `0.1.3`，当前 `0.1.4`）。
+> （首版 `0.1.3`，当前 `0.1.5`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检）。
 
 ### npm 安装（推荐）
 
@@ -213,7 +215,13 @@ sigrok、pwntools、wakaru、process-capture）：卡片会以 `unsupported_host
 
 ## 故障排查
 
-先看 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)：里面有 20 个错误码的
+**DSH 升级后 `mcp__rea__*` 工具全部消失？** 这是首要排查项：DSH 0.2.2-rc.1 起，
+运行时版本与 profile 里 `@deepseek-ai/dsh-*` 依赖对不上时，插件兼容性预检会**静默禁用**
+对应的 MCP 行。卡片顶部横幅会给出修复命令；依赖对齐后一般 `POST /rea-powerpack/reload`
+即可热恢复，返回 `restart-required` 才需要重启。完整原因与步骤见
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) 的第 0 节。
+
+其余内容同样在 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)：20 个错误码的
 含义与处理方式，以及「卡片不出现」「引擎 broken」「体检与引擎不一致」等场景。
 维护区还能一键**导出诊断报告**（Markdown）和**复制体检报告**。
 

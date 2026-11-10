@@ -2,7 +2,47 @@
 
 ## [Unreleased]
 
-- Listed in the DSH plugin market catalog: [awesome-dsh-plugin#10097](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/10097) merged 2026-10-28.
+- 无。
+
+## 0.1.5 — 适配 DSH 0.2.2 的插件兼容性预检（含诊断横幅）
+
+DSH `0.2.2-rc.1` 起，`@deepseek-ai/dsh-app-boot` 在组合 loader 之前新增「插件兼容性预检」：某一行解析到的
+包 manifest 里若 `engines.dsh` 或 `@deepseek-ai/dsh*` 的 peerDependencies 与运行中的运行时版本不匹配，
+该行被**静默** `disabled: true`（原因只写进 stderr：`disabling profile plugin row ...`）。插件本身照常加载，
+所以症状是升级 DSH 之后 `mcp__rea__*` 工具全部消失、`/state` 里 `mcp.present: true` 但 `mcp.disabled: true`。
+
+本机实测的根因：profile 里残留 `@deepseek-ai/dsh-mcp-client@0.2.1-rc.3`，它的 peerDependencies 全部钉死
+`0.2.1-rc.3`，与运行时 `0.2.2-rc.1` 不匹配，于是 `rea-powerpack-mcp` 行被禁用。把 profile 的
+`@deepseek-ai/dsh-mcp-client`、`@deepseek-ai/dsh-computer-use`、
+`@deepseek-ai/dsh-experimental-computer-use-cua-driver-native` 一起升到 `0.2.2-rc.1` 之后，
+`POST /rea-powerpack/reload` 即热恢复（229 个工具回来，**不必重启**——预检在 compose/reload 时重跑）。
+
+### 新增
+
+- `lib/compat.js`：复刻宿主预检判定（有 `engines.dsh` 只用它，否则枚举 `@deepseek-ai/dsh*` peers），
+  审计 profile 依赖并产出 `issues[]`（每条带可复制的 `remedy`）；运行时版本多路探测
+  （Electron `process.resourcesPath` → `@deepseek-ai/dsh-app-boot` → `electron.app.getVersion()`），
+  读不到就诚实报 `null` 而不是猜；`detectPnpmStore` 多路探测 store（profile/用户 `.npmrc` →
+  `PNPM_STORE_DIR` → 默认 base 下最高 `v*` 目录 → base 兜底），避免用户复制 remedy 后踩
+  `ERR_PNPM_UNEXPECTED_STORE`。
+- `GET /rea-powerpack/compat`；`/state.compat` 内联同一份结果；`/doctor.compatOk`（只告警，不判 fatal）；
+  `/report` 增加 `## DSH compatibility` 段，并在 patch 段写明 MCP 行被禁用时的 reason/requirements。
+- 设置卡片新增红色横幅「MCP 未挂载：DSH 版本不匹配」：逐条列出 `包名@版本`、未满足的 requirement、
+  `已被预检禁用` 标记，以及可一键复制的 pnpm 修复命令与「先 reload、仍 disabled 再重启」的提示。
+  `compat.ok === true` 或宿主没有该字段（旧版本）时完全静默。
+- 文档：`docs/TROUBLESHOOTING.md` §0「升级 DSH 之后 mcp__rea__* 工具全部消失」（症状/根因/30 秒定位/
+  官方命令/为何插件不替用户改 profile），`docs/UPDATES.md` §10「跟随 DSH 升级的检查清单」。
+
+### 已知限制
+
+- 宿主预检只在 boot/compose/reload 时跑，依赖对齐后已启动的进程要先 `POST /reload`；返回
+  `restart-required` 时才需要重启 DSH。
+- `compat.rows[].version` 取自 profile manifest（可能为 `null`），不影响 `ok` 判定；`issues` 只说
+  「哪个包的哪些 requirement 不满足」，不判断宿主的 `allow` 二元组等 boot 插件配置。
+- 本插件**不会**替用户修改 profile 依赖：只诊断、给命令，执行权留给用户。
+
+- 已在 DSH 插件市场目录上架：[awesome-dsh-plugin#10097](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/10097)
+  merged 2026-10-28（市场 JSON 于 2026-10-28 验证含本包）。
 
 ## 0.1.4 — 文档对齐「已发布到 npm」
 

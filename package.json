@@ -1,6 +1,6 @@
 {
   "name": "dsh-rea-powerpack",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Maxed-out REA for DeepSeek Harness: managed analysis engines (adb, apktool, jadx, Ghidra, WABT, frida), a pinned rea-agents MCP server, health-checked updates and a capability doctor.",
   "license": "MIT",
   "keywords": [
@@ -57,7 +57,7 @@
   ],
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
-    "lint": "node --check lib/index.js && node --check lib/catalog.js && node --check lib/engines.js && node --check lib/pin.js && node --check lib/reload.js",
+    "lint": "node --check lib/index.js && node --check lib/catalog.js && node --check lib/engines.js && node --check lib/pin.js && node --check lib/compat.js && node --check lib/reload.js",
     "check:client": "node test/client-bundle.mjs"
   },
   "peerDependencies": {

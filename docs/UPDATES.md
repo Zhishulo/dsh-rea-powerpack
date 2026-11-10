@@ -136,3 +136,37 @@ pnpm 会拒绝安装，报错原样转成卡片上的错误详情，pin 不会�
 - 概览里的「引擎就绪数」是 `ok + external_ok` 的数量，不含 `requires_dependency`。
 - 影子预检结果会显示 **serverVersion 与 toolCount** 两项——这是判断「新版到底能不能用」
   最直接的两个数。
+
+## 10. 跟随 DSH 升级的检查清单
+
+DSH 运行时升级后，插件写进 profile 的两行（`dsh-rea-powerpack` 与 `rea-powerpack-mcp`）
+必须跟着运行时版本走。DSH 0.2.2-rc.1 起有插件兼容性预检：profile 里 `@deepseek-ai/dsh-*`
+依赖与运行时的**精确版本**对不上时，对应插件与它挂的 MCP 行会被**静默禁用**——
+模型侧 `mcp__rea__*` 直接消失，日志里不一定有报错。
+
+升级完 DSH 后按这三步检查：
+
+1. **看兼容快照**：卡片顶部的红色横幅，或
+   `curl.exe -s "http://127.0.0.1:54329/rea-powerpack/compat"`。`ok: true` 就继续；
+   `ok: false` 时按 `issues[]` 逐条处理（`rows[]` 列出被 Loader 禁用的行）。
+2. **对齐 profile 依赖**：在 `%USERPROFILE%\.dsh\profiles\<profile>` 里，把每个
+   `@deepseek-ai/dsh-*` 升到与 `runtime` 完全相同的精确版本，**`--store-dir` 必须带**：
+
+   ```powershell
+   pnpm add --save-exact --store-dir "%LOCALAPPDATA%\pnpm\store\v11" --registry https://registry.npmmirror.com @deepseek-ai/dsh-mcp-client@<runtime>
+   ```
+
+   漏 `--store-dir` 会报 `ERR_PNPM_UNEXPECTED_STORE`；版本号要精确，不要 `^`/`latest`。
+3. **热恢复并复验**：先试 `curl.exe -s -X POST "http://127.0.0.1:54329/rea-powerpack/reload"`，
+   `ok: true` 且 `mode: "hot"` 就不必退出 DSH；返回 `restart-required` 或仍看不到工具时再重启
+   （预检在 boot 阶段跑）。之后确认 `/state` 里 `mcp.present: true`、`mcp.disabled: false`、
+   `compat.ok: true`，再跑一次能力体检，工具数应回到 ≥ 200 的水平。
+
+为什么插件只诊断、不自动改 profile：依赖解析要经过宿主的 pnpm store、registry 与
+`dsh.profile.bundles`，由插件代跑有三类风险——与宿主 loader 并发写 `package.json`、
+在错误的 store 里装出孤立副本（正是 `ERR_PNPM_UNEXPECTED_STORE` 的来源）、以及在没有
+用户确认时改动 profile 的锁定版本。因此兼容性自动化停在「把命令交给你」这一步；
+真正写 profile 的只有带备份的 `dev/install-plugin.mjs`（开发用）和你本人。
+
+完整症状、错误解释与 `dsh plugin allow-version` 的二元组限制见
+[docs/TROUBLESHOOTING.md](TROUBLESHOOTING.md) 的第 0 节。

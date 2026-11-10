@@ -3,7 +3,91 @@
 卡片上的每一条错误都来自宿主返回的稳定错误码（见 ARCHITECTURE §4），
 前端只做「码 → 人话」的翻译，不猜原因。下面按「症状 → 先查什么 → 怎么修」组织。
 
-## 0. 三个入口
+## 0. 升级 DSH 之后：`mcp__rea__*` 工具全部消失
+
+**症状**：DSH 升级（例如 `0.2.1-rc.3` → `0.2.2-rc.1`）并重启后，模型侧 `mcp__rea__*`
+工具全部消失；卡片本身还能打开，但「维护 → MCP 行」显示缺失或被禁用，
+`GET /rea-powerpack/state` 里 `mcp.disabled` 为 `true`、`compat.ok` 为 `false`。
+DSH 日志里通常没有任何报错——**这一行是被静默禁用的**。
+
+**原因**：DSH 0.2.2-rc.1 起加了插件兼容性预检。profile 里每个 `@deepseek-ai/dsh-*`
+插件都声明了它要求的 DSH 运行时版本；运行时版本对不上时，DSH 把这个插件（以及它挂的
+MCP 行）禁用，而不是让它加载失败。典型情形：DSH 升了，但 profile 的 `node_modules` 里
+`@deepseek-ai/dsh-mcp-client` 等依赖还停在旧版本。
+
+**先定位（30 秒）**：
+
+1. 卡片顶部会有一条红色横幅「MCP 未挂载：DSH 版本不匹配」，逐条列出包名、当前版本、
+   需要的版本，并把**修复命令**放在一键复制按钮旁边；
+2. 或者直接问宿主（端口换成你实际的 GUI 端口；PowerShell 里要用 `curl.exe`，
+   `curl` 是 `Invoke-WebRequest` 的别名）：
+
+   ```powershell
+   curl.exe -s "http://127.0.0.1:54329/rea-powerpack/compat"
+   ```
+
+   看 `runtime`（当前 DSH 版本）、`issues[]`（不兼容的依赖）与 `rows[]`（被 Loader 禁用的行，
+   `disabled: true`）；`reason` 为 `incompatible_requirements` 表示能解释，
+   `disabled_by_host` 表示宿主禁用但清单里找不到对应的不兼容依赖；
+3. `GET /rea-powerpack/state` 的 `compat` 字段是同一份快照。旧宿主没有这个字段，卡片不会
+   显示横幅，也不会因此报错。
+
+**修复**：把 profile 里所有 `@deepseek-ai/dsh-*` 依赖升到**与当前运行时完全相同**的版本。
+在 profile 目录里执行（`%USERPROFILE%\.dsh\profiles\<profile>`）：
+
+```powershell
+cd "%USERPROFILE%\.dsh\profiles\<profile>"
+pnpm add --save-exact --store-dir "%LOCALAPPDATA%\pnpm\store\v11" --registry https://registry.npmmirror.com `
+  @deepseek-ai/dsh-mcp-client@0.2.2-rc.1 `
+  @deepseek-ai/dsh-computer-use@0.2.2-rc.1 `
+  @deepseek-ai/dsh-cua-driver-native@0.2.2-rc.1
+```
+
+要点：
+
+- **`--store-dir` 必须带**，并且要与本机 pnpm 实际使用的 store 一致（本机是
+  `%LOCALAPPDATA%\pnpm\store\v11`）。漏了会报 `ERR_PNPM_UNEXPECTED_STORE`——不是包坏了，
+  是 pnpm 拒绝跨 store 安装。
+- 版本号写**精确版本**（`--save-exact`），不要 `^`、不要 `latest`：预检比的是精确版本。
+  实际要升哪些包，以横幅或 `/compat` 的 `issues[].name` 为准；上例是三个常见依赖，
+  版本号一律取 `/compat` 里的 `runtime`（示例是 `0.2.2-rc.1`）。
+- `--registry https://registry.npmmirror.com` 是给国内网络的镜像；若 profile 用私有 registry，
+  先确认该 prerelease 已在其中，否则会得到 404。
+- 不要只升 `dsh-mcp-client` 而留下同版本组的其它依赖：混版本同样会被预检拦下。
+
+升级完成后**先试热恢复**，不用退出 DSH（实测 profile 依赖对齐后热重载即可恢复）：
+
+```powershell
+curl.exe -s -X POST "http://127.0.0.1:54329/rea-powerpack/reload"
+```
+
+返回 `ok: true` 时 MCP 行已重新挂载；`mode` 为 `hot` 是热重载成功，为 `restart-required`
+则表示宿主拒绝热重载——这时才**重启 DSH**（预检在 boot 阶段运行）。reload 报错或模型侧
+仍看不到工具时，同样重启后再试。
+
+无论走哪条路，最后都确认一遍：
+
+```powershell
+curl.exe -s "http://127.0.0.1:54329/rea-powerpack/state"
+```
+
+`mcp.present` 为 `true`、`mcp.disabled` 为 `false`、`compat.ok` 为 `true`，
+模型侧 `mcp__rea__*` 应该就回来了。
+
+**关于 `dsh plugin allow-version`**：它的豁免是「精确 `package@version` + 精确运行时版本」
+的二元组。DSH 升级后运行时变了，旧豁免**立即失效**，不要指望它跨版本兜底；它适合临时
+验证，不适合当长期修复。
+
+**为什么插件不直接帮你改 profile**：改依赖属于宿主的领地。插件只读 profile 的 `package.json`
+与已装包的 manifest，算出「哪个包、差哪个版本、该跑什么命令」，然后把命令交给你复制——
+它不替代 pnpm、不写 `node_modules`、也不绕过预检。这样无论你用哪个 registry、哪个 pnpm store、
+装在哪台机器上，命令都可以人工复核后再执行。
+
+**如果横幅说 `disabled_by_host`、但没有列出不兼容项**：说明 Loader 禁用了行，而插件清单里
+找不到能解释它的依赖。先按上面的通用步骤把所有 `@deepseek-ai/dsh-*` 对齐到运行时版本；
+仍然不行就带上 `/compat` 输出与 `logs/powerpack.log` 开 issue。
+
+## 1. 三个入口
 
 | 你要什么 | 去哪 |
 | --- | --- |
@@ -14,7 +98,7 @@
 日志文件：`%LOCALAPPDATA%\rea-powerpack\logs\powerpack.log`（JSONL，一行一个事件）。
 状态文件同目录：`engines.json`、`settings.json`、`pin.json`、`state.json`。
 
-## 1. 错误码对照表
+## 2. 错误码对照表
 
 | 错误码 | 含义 | 处理 |
 | --- | --- | --- |
@@ -41,19 +125,19 @@
 
 未知错误码不会显示成 `undefined`：会原样显示码本身 + 宿主给的 detail。
 
-## 2. 卡片不出现 / tab 是空的
+## 3. 卡片不出现 / tab 是空的
 
 1. 确认插件装进了**正在使用**的 profile（`dsh plugin --profile web ls`）；
 2. 重启一次 DSH —— 浏览器半边的模块表在启动时构建；
 3. Desktop 版的 profile 由 Electron 独占管理，安装要走应用内「插件 → 添加」。
 
-## 3. 概览显示「未安装」但 REA 明明装过
+## 4. 概览显示「未安装」但 REA 明明装过
 
 - 卡片读的是**当前 profile** 的 `node_modules/rea-agents`；多 profile 并存时会各看各的。
 - 插件版本与 REA 版本是两个东西：卡片显示的是 REA 的版本。
 - 迁移自 dsh-rea-agents 的旧 pin 可以在「维护 → 导入旧 pin」里接过来。
 
-## 4. 引擎显示 `broken`
+## 5. 引擎显示 `broken`
 
 「文件在，但探测失败」。按序排查：
 
@@ -62,7 +146,7 @@
 3. 重新安装一次（会重下并校验）；
 4. 杀软把可执行文件隔离了是最常见原因——加白名单后重装。
 
-## 5. 体检里缺口很多，但卡片说引擎 ok
+## 6. 体检里缺口很多，但卡片说引擎 ok
 
 体检（`GET /doctor`）是**REA 自己的视角**：它按注册的工具反推「需要哪些引擎」，
 再报告缺口。两者不一致通常意味着：
@@ -71,13 +155,13 @@
 - 用户自己设的 `REA_*` 环境变量覆盖了插件合成值 → 概览的 `REA_POWERPACK_OVERRIDES`
   会列出被保留的变量名，按需删掉自己的设置。
 
-## 6. 体检结果一直是「旧」的
+## 7. 体检结果一直是「旧」的
 
 - `/doctor` 会真实拉起 REA 做一次能力盘点，首次可能要几十秒；
 - 卡片上的「最近体检时间」来自 `state.json`，超过检查间隔会标记 stale；
 - 点「运行体检」强制刷新，结果同时写回 `state.json`。
 
-## 6.5 doctor 报 `node missing_dependency`（REA 6.8.0 要求 Node >= 24.22.1）
+## 7.5 doctor 报 `node missing_dependency`（REA 6.8.0 要求 Node >= 24.22.1）
 
 **症状**：能力体检里出现 `node` 缺失、reason `missing_dependency`；但 REA 本身工作正常，
 229 个工具都在。
@@ -95,7 +179,7 @@
 只想确认功能是否受影响：随便调一个 REA 工具（如 `binary_session`），能返回工具清单就说明
 REA 本身没问题，只是 doctor 的版本自检没过。
 
-## 7. 热重载后工具还是旧的
+## 8. 热重载后工具还是旧的
 
 看返回值里的 `mode`：
 
@@ -105,13 +189,13 @@ REA 本身没问题，只是 doctor 的版本自检没过。
 另：`cordis.patch.yml` 决定 MCP 行定义。如果你手改过它，热重载会尽量恢复原文件，
 失败时以宿主日志里的 `reload_failed` 为准。
 
-## 8. 端口/前缀相关
+## 9. 端口/前缀相关
 
 - 宿主路由只挂在 loopback，前缀固定 `/rea-powerpack`；
 - 用绝对路径调用（`fetch('/rea-powerpack/state')`），不要用相对路径；
 - 403 + `loopback_only`：你从非本机地址访问了，或被反代到了公网。
 
-## 9. 需要更多线索时
+## 10. 需要更多线索时
 
 1. 「维护 → 导出诊断报告」，得到一份含状态的 Markdown；
 2. 附上 `logs/powerpack.log` 最后 200 行；
