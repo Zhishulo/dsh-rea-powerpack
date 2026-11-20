@@ -158,6 +158,36 @@ test('http: apply registers one prefix route at /rea-powerpack', { skip: missing
   assert.equal(typeof registration.spec.handler, 'function');
 });
 
+test('http: /compat, /doctor and /report expose the exemption split', { skip: missing }, async (t) => {
+  // DSH 0.2.2-rc.5 makes "incompatible" and "blocked" different states, so the
+  // routes must carry exempted/blocking rather than leaving the card to infer it
+  // from issues.length. The shape holds for ok:true (this machine) and for the
+  // degraded ok:null snapshot alike.
+  const { registration } = await boot(t);
+
+  const compat = await call(registration, 'GET', '/rea-powerpack/compat');
+  assert.equal(compat.statusCode, 200);
+  const body = compat.json;
+  assert.ok(body.runtime === null || typeof body.runtime === 'string');
+  assert.ok(body.ok === true || body.ok === false || body.ok === null);
+  assert.ok(Array.isArray(body.issues));
+  assert.equal(typeof body.exempted, 'number');
+  assert.equal(typeof body.blocking, 'number');
+  assert.equal(body.blocking, body.issues.length - body.exempted);
+  assert.ok(body.exemptions === null || typeof body.exemptions === 'object');
+  assert.equal(typeof body.advice, 'string');
+
+  const doctor = await call(registration, 'GET', '/rea-powerpack/doctor');
+  assert.equal(doctor.statusCode, 200);
+  const summary = doctor.json;
+  assert.equal(typeof summary.compatExempted, 'number');
+  assert.equal(typeof summary.compatBlocking, 'number');
+
+  const report = await call(registration, 'GET', '/rea-powerpack/report');
+  assert.equal(report.statusCode, 200);
+  assert.match(report.body, /## DSH compatibility/);
+});
+
 test('http: GET /state returns the documented snapshot', { skip: missing }, async (t) => {
   const { registration } = await boot(t);
   const res = await call(registration, 'GET', '/rea-powerpack/state');
