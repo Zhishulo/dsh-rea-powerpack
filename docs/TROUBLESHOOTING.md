@@ -74,9 +74,29 @@ curl.exe -s "http://127.0.0.1:54329/rea-powerpack/state"
 `mcp.present` 为 `true`、`mcp.disabled` 为 `false`、`compat.ok` 为 `true`，
 模型侧 `mcp__rea__*` 应该就回来了。
 
-**关于 `dsh plugin allow-version`**：它的豁免是「精确 `package@version` + 精确运行时版本」
-的二元组。DSH 升级后运行时变了，旧豁免**立即失效**，不要指望它跨版本兜底；它适合临时
-验证，不适合当长期修复。
+**「已豁免」与「被禁用」不是一回事（DSH 0.2.2-rc.5 起）**：新版宿主允许用户为某个精确
+`package@version` 列出允许的精确运行时版本（写进 profile 的 `compatibility.json`，或由
+`dsh plugin allow-version` 写入）。命中豁免时预检**不再禁用**这一行：包仍然是不匹配的（
+`/compat` 里还有 issue），但工具照常可用。诊断上要分清两个新字段：
+
+- `issues[]`：仍是不匹配的包；每条带 `exempted: true|false`；
+- `exempted`：本次运行时下被豁免的条数；
+- `blocking`（= `issues` − `exempted`）：**真正**会导致行被禁用/工具消失的条数。
+
+所以判断标准不是「有没有 issue」而是 **`blocking` 是否为 0**（对应 `compat.ok`）：`ok: true`
+且 `exempted > 0` 时卡片显示**琥珀色**提示「MCP 已挂载：存在已豁免的版本不匹配」，
+而不是红色故障横幅——此时工具是好的，只是还欠一次升级。`compatibility.json` 写法（键必须
+是精确 `package@version`，值是精确运行时版本数组）：
+
+```json
+{
+  "@deepseek-ai/dsh-mcp-client@0.2.1-rc.3": ["0.2.2-rc.5"]
+}
+```
+
+注意：豁免是「精确 `package@version` + 精确运行时版本」的二元组，DSH 一升级运行时变了，
+旧豁免**立即失效**，不要指望它跨版本兜底；它适合临时验证，不适合当长期修复。更推荐直接
+按上面的 remedy 把依赖升到运行时版本。
 
 **为什么插件不直接帮你改 profile**：改依赖属于宿主的领地。插件只读 profile 的 `package.json`
 与已装包的 manifest，算出「哪个包、差哪个版本、该跑什么命令」，然后把命令交给你复制——

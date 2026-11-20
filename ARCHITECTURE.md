@@ -63,7 +63,7 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 | 方法 | 路径 | 请求 | 响应（成功） |
 |---|---|---|---|
 | GET | `/state` | — | `{ self:{name,version}, profileDir, writable, rea:{installed,pinned,requested,pinnedAt,pinnedFrom,source,latestKnown,checkedAt,retained:{from,at}|null,enginesWarning}`, `engines:[EngineStatus]`, `settings:{updatePolicy,engineRoot}`, `mcp:{rowId,present,disabled}`, `conflict:{kind,detail}|null`, `doctor:{stale,lastAt,toolCount,availableGroups,totalGroups,compatOk}`,
-  `compat:{runtime,runtimeSource,ok,issues,checkedAt,rows}`（探测失败也不得让 /state 500）, `host:{platform,node,javaHome,ghidraDir}`, `catalogVersion`, `patch:{…}`, `lastOps:[{at,level,event,detail}]` }` |
+  `compat:{runtime,runtimeSource,ok,issues,exempted,blocking,exemptions:{file,present,count,warnings},checkedAt,rows}`（探测失败也不得让 /state 500）, `host:{platform,node,javaHome,ghidraDir}`, `catalogVersion`, `patch:{…}`, `lastOps:[{at,level,event,detail}]` }` |
 | POST | `/check` | — | `{ latest, checkedAt, policy }` |
 | POST | `/update` | `{version?}` | `{ ok, from, to, preflight:{serverVersion,toolCount}, reload:{ok,mode:'hot'|'restart-required',reason?} }` |
 | POST | `/pin` | `{version}` | 同 /update |
@@ -72,8 +72,8 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 | POST | `/engines/install` | `{id}` | `{ ok, engine:EngineStatus }` |
 | POST | `/engines/uninstall` | `{id}` | `{ ok, engines }` |
 | POST | `/engines/import` | `{path}` | `{ ok, imported, engines }` |
-| GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, gaps:[{reason,remedy,count,tools[]}], compatOk:boolean }`（`compatOk` 只告警，不参与 fatal 判定） |
-| GET | `/compat` | — | `{ version, runtime, runtimeSource, ok, issues:[{name,version,requirements,remedy}], checkedAt, dependencies, reloadFirst, advice, rows:[{id,name,version,disabled,reason,requirements}] }` |
+| GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, gaps:[{reason,remedy,count,tools[]}], compatOk:boolean, compatExempted:number, compatBlocking:number }`（`compatOk` 只告警，不参与 fatal 判定；`compatBlocking` 才是真正被拦下的条数） |
+| GET | `/compat` | — | `{ version, runtime, runtimeSource, ok, issues:[{name,version,requirements,remedy,exempted}], exempted, blocking, exemptions:{file,present,count,warnings}, checkedAt, dependencies, reloadFirst, advice, rows:[{id,name,version,disabled,reason,requirements}] }`（审计自身失败时降级为 `ok:null` + `error.code/message`，不 500） |
 | POST | `/reload` | — | `{ ok, mode, reason?, restoredPatch:boolean }` |
 | POST | `/import-pin` | `{path?}` | `{ ok, pin }` |
 | GET | `/report` | — | `text/markdown; charset=utf-8` 诊断报告（含 `## DSH compatibility` 段；MCP 行被禁用时写明 reason/requirements） |
@@ -180,7 +180,8 @@ export function compareVersions(left, right)
 export function parseRange(range)
 export function satisfies(version, range, options)
 export function evaluateCompat(manifest, runtimeVersion)   // { name, version, runtimeVersion, ok, requirements }
-export async function auditProfile(profileDir, runtimeVersion, options)
+export async function readVersionExemptions(profileDir)    // { file, present, exemptions:{'pkg@ver':[runtime]}, warnings:[] }
+export async function auditProfile(profileDir, runtimeVersion, options)   // 额外返回 exemptions/exempted
 export function auditRows(rows, options)                   // rows 可以是数组或 generator
 export function runtimeCandidates(ctx)                     // 候选 manifest 路径，按权威性排序
 export async function detectRuntimeInfo(ctx, explicit)     // { version, source } | { null, null }
@@ -255,7 +256,9 @@ export default { name, inject, apply }
 - 分区顺序：**① 概览行 → ② 引擎矩阵 → ③ REA 版本与更新 → ④ 能力体检 → ⑤ 维护（热重载/导入 pin/导出报告）**。
 - 交互必须给出三态：进行中（按钮 disabled + 文案）、成功（具体数字/版本）、失败（`error.code` 翻译 + 可展开 detail）。
 - i18n：client 自带 `DICT = { zh: {...}, en: {...} }`，key 集合必须完全一致（test 会校验）。语言选择：跟随界面 + 下拉 zh/en，存 localStorage `rea-powerpack.locale`。
-- 兼容性横幅：仅 `compat.ok === false` 显示，逐条列 `包名@当前版本`、未满足的 requirement、`已被预检禁用` 标记、可复制的 pnpm remedy，并提示先 `POST /reload`（返回 `restart-required` 才重启）。`ok === true` 或宿主没有 `compat` 字段时**完全静默**（旧宿主不能出现空横幅），且与旧的「MCP 行被禁用」灰条去重。数据先读 `/state.compat`，缺失时静默回退 `GET /compat`。
+- 兼容性横幅：`compat.ok === false` 显示**红色故障**样式，逐条列 `包名@当前版本`、未满足的 requirement、`已被预检禁用` 标记、可复制的 pnpm remedy，并提示先 `POST /reload`（返回 `restart-required` 才重启）。
+  `compat.ok === true && compat.exempted > 0` 显示**琥珀色提示**样式（「MCP 已挂载：存在已豁免的版本不匹配」，issue 徽章为 `已豁免`，仍给 remedy 并说明豁免会随运行时升级失效）。
+  `ok === true` 且 `exempted === 0`、或宿主没有 `compat` 字段时**完全静默**（旧宿主不能出现空横幅），且与旧的「MCP 行被禁用」灰条去重。数据先读 `/state.compat`，缺失时静默回退 `GET /compat`。
 - 严禁直接 fetch 非 `/rea-powerpack` 前缀的路由；严禁在浏览器里拼 pnpm 命令。
 
 ## 8. 测试与 CI（docs+test 负责，core 必须让其通过）
@@ -267,5 +270,5 @@ export default { name, inject, apply }
 
 ## 9. 版本与发布
 
-- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检：新增 `lib/compat.js`、`GET /compat`、`/state.compat`、`/doctor.compatOk`、`/report` 兼容性段与客户端横幅（宿主预检把 peer 不匹配的 loader 行静默 `disabled`，本插件负责把原因翻译成人话并给 remedy）。`0.1.6` 修复真宿主上的兼容性审计：Cordis 上下文对未注入服务抛错，`runtimeCandidates()` 直接读 `ctx.profileDir` 导致 `/state.compat` 恒 `null`、`/compat` 返回内部错误；改为 `readContext()` 安全取值 + `/compat` 降级快照，并加 Cordis 模拟回归测试。语义化：新增引擎=minor，修复=patch，破坏契约=major。
+- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检：新增 `lib/compat.js`、`GET /compat`、`/state.compat`、`/doctor.compatOk`、`/report` 兼容性段与客户端横幅（宿主预检把 peer 不匹配的 loader 行静默 `disabled`，本插件负责把原因翻译成人话并给 remedy）。`0.1.6` 修复真宿主上的兼容性审计：Cordis 上下文对未注入服务抛错，`runtimeCandidates()` 直接读 `ctx.profileDir` 导致 `/state.compat` 恒 `null`、`/compat` 返回内部错误；改为 `readContext()` 安全取值 + `/compat` 降级快照，并加 Cordis 模拟回归测试。`0.1.7` 适配 DSH 0.2.2-rc.5 的兼容性豁免：新增 `readVersionExemptions()` 读取 profile 的 `compatibility.json`，`auditProfile` 区分 `exempted` 与 `blocking`（`ok` 只在没有未豁免 issue 时为真），`/compat` 与 `/state.compat` 暴露 `exempted`/`blocking`/`exemptions`，`/report` 与 `/doctor` 分开统计，客户端把「已豁免」渲染成琥珀色提示而非故障横幅。语义化：新增引擎=minor，修复=patch，破坏契约=major。
 - 发布：源码仓库 `github.com/Zhishulo/dsh-rea-powerpack`（public，CI 4 腿全绿，tag `v0.1.3`）。npm：`registry.npmjs.org/dsh-rea-powerpack` 已发布（首版 `0.1.3`，用 granular access token + bypass 2FA）。安装走包名：桌面版 UI 填 `dsh-rea-powerpack`，web/tui `dsh plugin --profile web add dsh-rea-powerpack`（CLI 实际转发 pnpm）。发布后约 90 秒 packument 才可见，期间重发会得到 `409 Cannot publish over previously staged version`，属正常。

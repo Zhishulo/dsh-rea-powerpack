@@ -147,8 +147,11 @@ DSH 运行时升级后，插件写进 profile 的两行（`dsh-rea-powerpack` �
 升级完 DSH 后按这三步检查：
 
 1. **看兼容快照**：卡片顶部的红色横幅，或
-   `curl.exe -s "http://127.0.0.1:54329/rea-powerpack/compat"`。`ok: true` 就继续；
-   `ok: false` 时按 `issues[]` 逐条处理（`rows[]` 列出被 Loader 禁用的行）。
+   `curl.exe -s "http://127.0.0.1:54329/rea-powerpack/compat"`。判断依据是 `blocking`
+   （= `issues` − `exempted`）是否为 0，不是「有没有 issue」：`blocking: 0` 就继续；
+   `blocking > 0` 时按 `issues[]` 逐条处理（`rows[]` 列出被 Loader 禁用的行）。
+   DSH 0.2.2-rc.5 起，`compatibility.json` 里已豁免的条目不阻断加载，卡片会显示**琥珀色**
+   「已豁免」提示而不是红色故障横幅——工具可用，但升级仍然要做。
 2. **对齐 profile 依赖**：在 `%USERPROFILE%\.dsh\profiles\<profile>` 里，把每个
    `@deepseek-ai/dsh-*` 升到与 `runtime` 完全相同的精确版本，**`--store-dir` 必须带**：
 

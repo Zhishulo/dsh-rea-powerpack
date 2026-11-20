@@ -12,7 +12,7 @@ Ghidra、JADX、WABT、frida 这些引擎得在这台机器上真的能跑。
 [![dsh market](https://img.shields.io/badge/dsh%20market-listed-2ea44f.svg)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Zhishulo__dsh-rea-powerpack.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](package.json)
-[![version](https://img.shields.io/badge/version-0.1.6-informational.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.1.7-informational.svg)](CHANGELOG.md)
 
 仓库：<https://github.com/Zhishulo/dsh-rea-powerpack> · npm：<https://www.npmjs.com/package/dsh-rea-powerpack>（源码、issue 与发行版都在这里）
 
@@ -77,7 +77,7 @@ REA_POWERPACK_HOME=/tmp/rea-empty node dev/verify-mcp.mjs --launcher "<repo>/lib
 要求 **Node >= 22.19.0**（REA 自身要求），DSH 桌面版 / web / tui 均可。
 
 > **发布状态**：已发布到 npm —— <https://www.npmjs.com/package/dsh-rea-powerpack>
-> （首版 `0.1.3`，当前 `0.1.6`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值）。
+> （首版 `0.1.3`，当前 `0.1.7`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免）。
 
 ### npm 安装（推荐）
 

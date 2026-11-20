@@ -4,6 +4,35 @@
 
 - 无。
 
+## 0.1.7 — 适配 DSH 0.2.2-rc.5 的兼容性豁免（compatibility.json）
+
+DSH `0.2.2-rc.5` 在 0.2.2 的插件兼容性预检之上加了一层**豁免**：用户在 profile 的
+`compatibility.json` 里为某个精确 `package@version` 列出允许的精确运行时版本（也可以由
+`dsh plugin allow-version` 写入），预检就**不再禁用**这一行——但包本身仍旧是版本不匹配的。
+于是「不兼容」（有 issue）和「阻断」（行被禁用）第一次可以不同：0.1.6 的审计把前者一律当成
+后者，会把一个明明已经加载的行报告成故障。
+
+### 新增
+
+- `lib/compat.js`：新增导出 `readVersionExemptions(profileDir)` → `{ file, present, exemptions, warnings }`；
+  键必须是精确 `package@version`，值必须是精确版本数组，缺文件视为无豁免，坏 JSON / 非法键 / 非法值
+  只记 warning 不致命（与宿主 `readProfileCompatibility` 的宽容度一致）。
+- `auditProfile` 结果新增 `exemptions{file,present,count,warnings}`、`exempted` 计数与每条 issue 的
+  `exempted` 布尔；`ok` 的语义从「没有 issue」细化为「**没有未被豁免的 issue**」。
+- `compatSnapshot` 新增 `exempted`、`blocking`（= issues − exempted）与 `exemptions`；
+  `advice` 三分支：无问题 / 全部已豁免（明确写「宿主照常加载，但仍建议升级」）/ 仍有阻断
+  （提示可直接用 `dsh plugin allow-version` 临时放行）。
+- `GET /report` 的 `## DSH compatibility`：audit 行标注 `exempted (N issue(s) allowed by compatibility.json)`，
+  逐条 issue 标 `[exempted for this runtime]`，并列出 `compatibility.json` 的记录数与 warning。
+- `GET /doctor` 摘要新增 `compatExempted`、`compatBlocking`，把「不兼容但放行」和「真阻断」分开。
+- 客户端：`normalizeCompat` 读取 `exempted`，横幅从红色故障样式改为**琥珀色提示**
+  （「MCP 已挂载：存在已豁免的版本不匹配」），issue 徽章显示「已豁免」而非「已被预检禁用」，
+  修复命令依旧可复制；旧宿主没有该字段时完全静默。
+
+### 已知限制
+
+- 豁免是宿主的放行机制，不是修复：运行时一升级，旧豁免立刻失效（精确版本二元组），插件只做如实展示。
+
 ## 0.1.6 — 修复真宿主上的兼容性审计（Cordis 上下文取值）
 
 0.1.5 的审计在测试和纯 Node 下通过，但在真实 Cordis 宿主里 `runtimeCandidates()` 直接读取

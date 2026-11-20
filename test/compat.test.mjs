@@ -18,6 +18,7 @@ import {
   evaluateCompat,
   formatVersion,
   parseVersion,
+  readVersionExemptions,
   satisfies,
 } from '../lib/compat.js'
 
@@ -453,4 +454,117 @@ test('compatSnapshot: a Cordis context with a matching profile reports ok', asyn
   const snapshot = await compatSnapshot(cordisContext({}), profile, { runtimeVersion: RUNTIME })
   assert.equal(snapshot.ok, true)
   assert.deepEqual(snapshot.issues, [])
+})
+
+// ---------------------------------------------------------------- exemptions --
+// DSH 0.2.2-rc.5 lets the user accept an incompatible package for an exact
+// runtime by listing it in <profile>/compatibility.json. The host then stops
+// disabling the row, so "incompatible" and "blocked" are no longer the same
+// thing and the audit has to tell them apart.
+
+/** A profile whose one DSH dependency is incompatible with RUNTIME. */
+async function incompatibleProfile(t, extra) {
+  const profile = await tempDir(t)
+  await writePackage(
+    profile,
+    { name: '@deepseek-ai/dsh-mcp-client', version: '0.2.1-rc.3', peerDependencies: { '@deepseek-ai/dsh': '0.2.1-rc.3' } },
+    { '@deepseek-ai/dsh-mcp-client': '0.2.1-rc.3' },
+  )
+  if (extra) await writeJson(join(profile, 'compatibility.json'), extra)
+  return profile
+}
+
+test('readVersionExemptions: a missing file authorizes nothing', async (t) => {
+  const profile = await tempDir(t)
+  const read = await readVersionExemptions(profile)
+  assert.equal(read.present, false)
+  assert.deepEqual(read.exemptions, {})
+  assert.deepEqual(read.warnings, [])
+  assert.ok(read.file.endsWith('compatibility.json'))
+})
+
+test('readVersionExemptions: exact package@version keys and version lists are kept', async (t) => {
+  const profile = await tempDir(t)
+  await writeJson(join(profile, 'compatibility.json'), {
+    '@deepseek-ai/dsh-mcp-client@0.2.1-rc.3': [RUNTIME, '0.2.2-rc.6'],
+    'some-plugin@1.2.3': ['0.2.2-rc.5'],
+  })
+  const read = await readVersionExemptions(profile)
+  assert.equal(read.present, true)
+  assert.deepEqual(read.warnings, [])
+  assert.deepEqual(read.exemptions['@deepseek-ai/dsh-mcp-client@0.2.1-rc.3'], [RUNTIME, '0.2.2-rc.6'])
+  assert.deepEqual(read.exemptions['some-plugin@1.2.3'], ['0.2.2-rc.5'])
+})
+
+test('readVersionExemptions: a malformed file warns instead of failing', async (t) => {
+  const profile = await tempDir(t)
+  await writeFile(join(profile, 'compatibility.json'), '{ not json', 'utf8')
+  const broken = await readVersionExemptions(profile)
+  assert.equal(broken.present, true)
+  assert.deepEqual(broken.exemptions, {})
+  assert.equal(broken.warnings.length, 1)
+  assert.match(broken.warnings[0], /not valid JSON/)
+
+  // Keys must be exact package@version pairs, values exact version lists; the
+  // host ignores anything else, so the audit must ignore it too.
+  await writeJson(join(profile, 'compatibility.json'), {
+    '@deepseek-ai/dsh-mcp-client': [RUNTIME],
+    '@deepseek-ai/dsh-mcp-client@0.2.1-rc.3': [RUNTIME, 42],
+  })
+  const loose = await readVersionExemptions(profile)
+  assert.deepEqual(loose.exemptions, {})
+  assert.equal(loose.warnings.length, 2)
+})
+
+test('auditProfile: an exemption for the running runtime unblocks the row', async (t) => {
+  const profile = await incompatibleProfile(t, { '@deepseek-ai/dsh-mcp-client@0.2.1-rc.3': [RUNTIME] })
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.issues.length, 1)
+  assert.equal(audit.issues[0].exempted, true)
+  assert.equal(audit.exempted, 1)
+  assert.equal(audit.ok, true)
+  assert.equal(audit.exemptions.present, true)
+  assert.equal(audit.exemptions.count, 1)
+  assert.deepEqual(audit.exemptions.warnings, [])
+})
+
+test('auditProfile: an exemption for another runtime still blocks', async (t) => {
+  const profile = await incompatibleProfile(t, { '@deepseek-ai/dsh-mcp-client@0.2.1-rc.3': ['0.2.2-rc.6'] })
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.issues.length, 1)
+  assert.equal(audit.issues[0].exempted, false)
+  assert.equal(audit.exempted, 0)
+  assert.equal(audit.ok, false)
+})
+
+test('auditProfile: a bad compatibility.json warns and blocks like no exemptions', async (t) => {
+  const profile = await tempDir(t)
+  await writePackage(
+    profile,
+    { name: '@deepseek-ai/dsh-mcp-client', version: '0.2.1-rc.3', peerDependencies: { '@deepseek-ai/dsh': '0.2.1-rc.3' } },
+    { '@deepseek-ai/dsh-mcp-client': '0.2.1-rc.3' },
+  )
+  await writeFile(join(profile, 'compatibility.json'), '[]', 'utf8')
+  const audit = await auditProfile(profile, RUNTIME)
+  assert.equal(audit.ok, false)
+  assert.equal(audit.exempted, 0)
+  assert.equal(audit.exemptions.warnings.length, 1)
+})
+
+test('compatSnapshot: exempted issues report blocking 0 and advise the upgrade', async (t) => {
+  const profile = await incompatibleProfile(t, { '@deepseek-ai/dsh-mcp-client@0.2.1-rc.3': [RUNTIME] })
+  const snapshot = await compatSnapshot(cordisContext({}), profile, { runtimeVersion: RUNTIME })
+  assert.equal(snapshot.ok, true)
+  assert.equal(snapshot.exempted, 1)
+  assert.equal(snapshot.blocking, 0)
+  assert.equal(snapshot.exemptions.count, 1)
+  assert.match(snapshot.advice, /exempted/)
+  assert.match(snapshot.advice, /Upgrading is still recommended/)
+
+  const blockedProfile = await incompatibleProfile(t)
+  const blocked = await compatSnapshot(cordisContext({}), blockedProfile, { runtimeVersion: RUNTIME })
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.exempted, 0)
+  assert.equal(blocked.blocking, 1)
+  assert.match(blocked.advice, /allow-version/)
 })
