@@ -17,6 +17,7 @@ import {
   detectRuntimeInfo,
   evaluateCompat,
   formatVersion,
+  isExactVersion,
   parseVersion,
   readVersionExemptions,
   satisfies,
@@ -568,3 +569,76 @@ test('compatSnapshot: exempted issues report blocking 0 and advise the upgrade',
   assert.equal(blocked.blocking, 1)
   assert.match(blocked.advice, /allow-version/)
 })
+
+// ------------------------------------------------- strict exemption syntax --
+// The host compares the raw file text with what semver re-serialises, so only an
+// exact canonical version is a usable grant. Reporting a looser record as an
+// exemption would promise a pass the Loader never applies.
+
+test('isExactVersion: only canonical exact SemVer qualifies', () => {
+  for (const value of ['1.2.3', '0.2.2-rc.5', '1.2.3+build.7', '0.0.1-0']) {
+    assert.equal(isExactVersion(value), true, value);
+  }
+  for (const value of ['1.2', 'v1.2.3', '01.2.3', '1.2.3-', '^1.2.3', ' 1.2.3', '1.2.3-01', '1.2.3.4', 42, null]) {
+    assert.equal(isExactVersion(value), false, String(value));
+  }
+});
+
+test('readVersionExemptions: a BOM makes the file unreadable to the host, so it grants nothing', async (t) => {
+  const profile = await tempDir(t);
+  await writeFile(join(profile, 'compatibility.json'), '\uFEFF' + JSON.stringify({ 'some-plugin@1.2.3': [RUNTIME] }), 'utf8');
+  const read = await readVersionExemptions(profile);
+  assert.equal(read.present, true);
+  assert.deepEqual(read.exemptions, {});
+  assert.equal(read.warnings.length, 1);
+  assert.match(read.warnings[0], /not valid JSON/);
+  assert.equal(read.rewritable, false);
+});
+
+test('readVersionExemptions: shorthand keys and versions are rejected like the host does', async (t) => {
+  const profile = await tempDir(t);
+  await writeJson(join(profile, 'compatibility.json'), {
+    'some-plugin@1.2': [RUNTIME],
+    'some-plugin@v1.2.3': [RUNTIME],
+    'some-plugin@01.2.3': [RUNTIME],
+    '@scope/name@1.2.3': ['0.2'],
+    'some-plugin@1.2.3+build.7': [RUNTIME],
+    'other-plugin@2.0.0': [RUNTIME, 42],
+  });
+  const read = await readVersionExemptions(profile);
+  assert.deepEqual(Object.keys(read.exemptions), ['some-plugin@1.2.3+build.7']);
+  assert.equal(read.warnings.length, 5);
+  assert.equal(read.rewritable, false);
+});
+
+test('readVersionExemptions: rewritable mirrors the host flag in every branch', async (t) => {
+  const missingProfile = await tempDir(t);
+  assert.equal((await readVersionExemptions(missingProfile)).rewritable, true);
+
+  const good = await tempDir(t);
+  await writeJson(join(good, 'compatibility.json'), { 'some-plugin@1.2.3': [RUNTIME] });
+  assert.equal((await readVersionExemptions(good)).rewritable, true);
+
+  const rejected = await tempDir(t);
+  await writeJson(join(rejected, 'compatibility.json'), { 'some-plugin': [RUNTIME] });
+  assert.equal((await readVersionExemptions(rejected)).rewritable, false);
+
+  const notAnObject = await tempDir(t);
+  await writeFile(join(notAnObject, 'compatibility.json'), '[]', 'utf8');
+  const list = await readVersionExemptions(notAnObject);
+  assert.equal(list.rewritable, false);
+  assert.equal(list.exemptions && Object.keys(list.exemptions).length, 0);
+});
+
+test('compatSnapshot: the blocking advice carries the exact grant command', async (t) => {
+  const profile = await incompatibleProfile(t);
+  const snapshot = await compatSnapshot(cordisContext({}), profile, { runtimeVersion: RUNTIME });
+  assert.equal(snapshot.ok, false);
+  assert.equal(snapshot.blocking, 1);
+  assert.match(
+    snapshot.advice,
+    /dsh plugin allow-version @deepseek-ai\/dsh-mcp-client@0\.2\.1-rc\.3 --dsh-version 0\.2\.2-rc\.1 --accept-risk/,
+  );
+  assert.match(snapshot.advice, /exact/);
+  assert.equal(snapshot.exemptions.rewritable, true);
+});

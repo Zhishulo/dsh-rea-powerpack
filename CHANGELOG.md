@@ -4,6 +4,51 @@
 
 - 无。
 
+## 0.1.8 — 对齐 DSH 0.2.2-rc.5 的严格豁免校验，并适配 REA 6.10 的能力分组
+
+这一版对齐两处上游变化：宿主把 `compatibility.json` 的解析收紧成**精确 semver**（`v` 前缀、两段版本、
+前导零、range、BOM 一律拒绝，并且会告诉调用方文件是否还能被自动改写），而 REA 6.10 把
+`binary_session` 的默认能力报告换成了 17 个大组的摘要——同一台机器上摘要说 2/17 可用，
+展开后其实是 60/90，旧插件照摘要统计会把体检结果报得比现实悲观得多。
+
+### 修复
+
+- `lib/compat.js`：删除宽松的 `EXACT_PACKAGE_VERSION_RE`，改为与宿主等价的 `PACKAGE_NAME_RE` +
+  `EXACT_VERSION_RE` + `isExactVersion()`（拒绝非规范三段版本、拒绝超出 IEEE-754 精确整数的段、允许 build
+  metadata）；`readVersionExemptions()` 不再剥 BOM（宿主 `JSON.parse` 带 BOM 必失败），键按 `lastIndexOf('@')`
+  拆分并要求 `scope/name@x.y.z`，值必须全为精确版本，否则只记 warning。
+- `readVersionExemptions()` 返回值新增 `rewritable`：缺文件为 `true`；读不出、坏 JSON、非对象为 `false`（宿主只
+  警告并整份忽略）；其余情况等于「没有 warning」。`auditProfile().exemptions` 透传该字段，`/doctor` 新增
+  `compatExemptions` 与 `compatRewritable`，`/report` 在不可改写时明说「动手修，别让工具去改」。
+- `compatSnapshot()` 的 advice 现在给出可直接复制的放行命令：
+  `dsh plugin allow-version <pkg>@<ver> --dsh-version <runtime> --accept-risk`，并提示豁免是精确二元组、
+  换运行时即失效；已豁免时提示用 `dsh plugin version-exemptions` 查看生效的授权。
+- `lib/pin.js`：安装参数统一为 `add --save-exact --config.strictDepBuilds=false <pkg>@<ver>`——pnpm 11 默认
+  把未审批的依赖构建脚本当错误（`ERR_PNPM_IGNORED_BUILDS`），而 REA 的可选依赖 `frida` 构建脚本可以安全跳过；
+  若错误是「已装成但构建脚本被忽略」则记 warning 继续，其它失败抛出 `install_failed` 并带上 pnpm 退出码与
+  stderr 末尾 1200 字符（此前被压成空消息，无法定位）。
+- 客户端横幅：宿主拒绝改写 `compatibility.json`（`rewritable === false`）时多一行处理建议；旧宿主无该字段时
+  完全静默。
+
+### 新增
+
+- `lib/index.js`：导出纯函数 `summarizeAvailability(payload)`，体检改用 `binary_session {detail:'complete'}`，
+  解析失败才回退默认摘要；报告里记录 `binarySessionDetail`。旧逻辑读默认摘要，把 REA 6.10 的 17 个大组当成
+  全部能力（2 可用），新逻辑按细组统计（90 组 / 60 可用），并继续排除 `jeb-provider` 的 `provider_missing`。
+- `test/compat.test.mjs` 新增 5 组用例（严格版本语料、BOM、缩写键/非法值、`rewritable` 四分支、advice 命令），
+  `test/pin.test.mjs` 新增 4 组（安装参数、忽略构建脚本的容忍、失败详情透传），`test/http.test.mjs` 新增
+  `summarizeAvailability` 两条（含 `jeb-provider` 排除）。全套 132 个测试。
+
+### 已知限制
+
+- 跳过 `frida` 的构建脚本不会影响已发布的预编译绑定，但如果你要自己从源码重建 frida，请单独 `pnpm approve-builds`。
+- `detail:'complete'` 的载荷比摘要大一个量级（本机约 110 KB），体检因此稍慢；这是拿到真实分组的代价。
+
+### 实测数字（REA 6.10.1 / DSH 0.2.2-rc.5）
+
+- MCP 工具 **229 → 263**；能力组 **50/76 → 60/90**；可用组内工具 **142 → 174**。
+- `binary_session` 默认摘要：17 组 / 2 可用；`detail:'complete'`：90 组 / 60 可用（`target_required` 13、
+  `unsupported_host` 15、`provider_missing` 2）。
 ## 0.1.7 — 适配 DSH 0.2.2-rc.5 的兼容性豁免（compatibility.json）
 
 DSH `0.2.2-rc.5` 在 0.2.2 的插件兼容性预检之上加了一层**豁免**：用户在 profile 的

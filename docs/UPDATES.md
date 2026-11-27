@@ -62,7 +62,7 @@ pin.json 缺失或损坏时按「未固定」处理，不会抛异常、不会�
 
 `upgradeRea(home, profileDir, version)` 是**五步**，任何一步失败都不留半装状态：
 
-1. **影子安装**：在 `<home>/staging/<version>/` 里单独 `pnpm add --save-exact rea-agents@<version>`，
+1. **影子安装**：在 `<home>/staging/<version>/` 里单独 `pnpm add --save-exact --config.strictDepBuilds=false rea-agents@<version>`，
    不碰你正在用的配置档；
 2. **影子体检**：用最小 JSON-RPC 客户端拉起影子目录里的 REA
    （`initialize` → `notifications/initialized` → `tools/list` 翻页），
@@ -79,6 +79,17 @@ pin.json 缺失或损坏时按「未固定」处理，不会抛异常、不会�
 
 这也解释了为什么升级会慢：一次真实安装 + 两次完整 REA 握手。超时上限分别是
 安装 15 分钟、体检 15 秒。
+
+**pnpm 11 与依赖构建脚本**：pnpm 11 默认把「未审批的依赖构建脚本」当作安装错误
+（`ERR_PNPM_IGNORED_BUILDS`，文案会点名 `frida@…`），退出码非 0——但包其实已经装好了。
+插件因此统一带 `--config.strictDepBuilds=false`；万一仍以该错误失败、且目标版本已在磁盘上，
+只记一条 `pin.build_scripts_ignored` 警告并继续（跳过构建脚本不影响 frida 预编译绑定；
+要自己从源码重建 frida 时再单独跑 `pnpm approve-builds`）。其它安装失败会抛 `install_failed`，
+消息里带 pnpm 退出码和 stderr 末尾约 1200 字符，不会再出现「只有一行 Command failed」的情况。
+
+**诊断条目与 REA 6.10 的能力分组**：体检请求 `binary_session {detail:'complete'}`。REA 6.10 起默认
+摘要只给 17 个大组（本机显示 2 组可用），展开后才是真实的 90 组 / 60 组可用——如果你在别处看到
+「2/17」这种数字，多半是旧插件或默认摘要，不是引擎退化了。
 
 ## 4. 回滚
 
@@ -163,7 +174,11 @@ DSH 运行时升级后，插件写进 profile 的两行（`dsh-rea-powerpack` �
 3. **热恢复并复验**：先试 `curl.exe -s -X POST "http://127.0.0.1:54329/rea-powerpack/reload"`，
    `ok: true` 且 `mode: "hot"` 就不必退出 DSH；返回 `restart-required` 或仍看不到工具时再重启
    （预检在 boot 阶段跑）。之后确认 `/state` 里 `mcp.present: true`、`mcp.disabled: false`、
-   `compat.ok: true`，再跑一次能力体检，工具数应回到 ≥ 200 的水平。
+   `compat.ok: true`，再跑一次能力体检，工具数应回到 ≥ 200 的水平（REA 6.10.1 本机实测 263）。
+
+   写 `compatibility.json` 时注意宿主只认**精确三段版本**：`1.2`、`v1.2.3`、`01.2.3`、range、
+   带 BOM 的文件都会被拒（宿主只警告并整份忽略，不会崩）；此时 `/compat` 与 `/doctor` 的
+   `rewritable` 为 `false`，插件不会尝试自动改写，按提示手工修正后热重载即可。
 
 为什么插件只诊断、不自动改 profile：依赖解析要经过宿主的 pnpm store、registry 与
 `dsh.profile.bundles`，由插件代跑有三类风险——与宿主 loader 并发写 `package.json`、

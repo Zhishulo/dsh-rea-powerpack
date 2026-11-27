@@ -88,6 +88,37 @@ available groups`, launcher stderr empty, handshake ~0.45 s.
   does not download and this plugin deliberately does not bundle it: set
   `REA_JEB_MCP_URL` if you own one.
 
+
+## 3. REA 6.10.1 — current baseline (60 / 90 groups)
+
+Sections 1–2 above were recorded on REA **6.8.0** and are kept as history. REA 6.10 changed the
+shape of `binary_session`'s capability report: the default (`detail:'summary'`) now collapses the
+inventory into **17 coarse groups** (this host shows 2 available), while `detail:'complete'`
+returns the real per-surface split. The plugin's doctor therefore always asks for `complete`.
+
+```powershell
+node dev/verify-mcp.mjs --launcher "<repo>\lib\rea-mcp.mjs" --list-tools
+```
+
+Observed on 2026-11-27 with the same engine manifest as section 2 and REA `6.10.1` pinned:
+
+| metric | value |
+| --- | --- |
+| tools listed | **263** |
+| groups (detail: complete) | **90** |
+| available groups | **60** |
+| tools in available groups (deduped) | **174** |
+| gaps after provider filtering | **0** |
+| handshake + complete capability call | ~4 s (complete payload ≈ 110 KB) |
+
+Unavailable groups by reason: `target_required` 13, `unsupported_host` 15, `provider_missing` 2.
+The only `provider_missing` surface left is `jeb-provider` (JEB is commercial and deliberately not
+bundled); it is excluded from the doctor's `gaps` list, which is why gaps is 0 even though two
+groups are unavailable.
+
+Also worth knowing: `detail:'summary'` on the same host reports `17 groups / 2 available`, so any
+older build of this plugin (≤ 0.1.7) will display the pessimistic number until it is updated to
+`0.1.8` and DSH is restarted.
 ## Engine manifest on the host used for these numbers
 
 13 records, all `verified: true` — java 25.0.4, ghidra 12.1.4, adb 37.0.1,

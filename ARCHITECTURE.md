@@ -1,11 +1,11 @@
-# dsh-rea-powerpack — 架构与实现契约 (v0.1.5)
+# dsh-rea-powerpack — 架构与实现契约 (v0.1.8)
 
 > 这份文档是**实现契约**：三个并行开发者（core / ui / docs+test）按它写代码，不靠口头约定。
 > 任何偏离契约的改动必须先在 PR 里改这份文档。
 
 ## 1. 目标与非目标
 
-**目标（v0.1）**：把 REA（`rea-agents`，逆向分析 MCP，229 个工具）在 DeepSeek Harness 里做到「Windows 上能开到的最强」：
+**目标（v0.1）**：把 REA（`rea-agents`，逆向分析 MCP，工具数随版本增长，6.10.1 为 263 个）在 DeepSeek Harness 里做到「Windows 上能开到的最强」：
 
 1. **引擎托管**：检测/一键安装/校验 Windows x64 上可用的分析引擎，并把 `REA_*` 环境变量注入 MCP 子进程——用户不需要改系统环境变量。
 2. **能力体检（Doctor）**：直接向 REA MCP 握手，读出 `binary_session` 的 `tool_availability`，把「哪些工具组不可用、为什么、怎么修」翻译成人话。
@@ -72,7 +72,7 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 | POST | `/engines/install` | `{id}` | `{ ok, engine:EngineStatus }` |
 | POST | `/engines/uninstall` | `{id}` | `{ ok, engines }` |
 | POST | `/engines/import` | `{path}` | `{ ok, imported, engines }` |
-| GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, gaps:[{reason,remedy,count,tools[]}], compatOk:boolean, compatExempted:number, compatBlocking:number }`（`compatOk` 只告警，不参与 fatal 判定；`compatBlocking` 才是真正被拦下的条数） |
+| GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, binarySessionDetail:'complete'|'summary', gaps:[{reason,remedy,count,tools[],surface}], compatOk:boolean, compatExempted:number, compatBlocking:number, compatExemptions:number, compatRewritable:boolean }`（`compatOk` 只告警，不参与 fatal 判定；`compatBlocking` 才是真正被拦下的条数；`compatRewritable=false` 表示宿主拒绝了 `compatibility.json` 的一部分，必须手工修） |
 | GET | `/compat` | — | `{ version, runtime, runtimeSource, ok, issues:[{name,version,requirements,remedy,exempted}], exempted, blocking, exemptions:{file,present,count,warnings}, checkedAt, dependencies, reloadFirst, advice, rows:[{id,name,version,disabled,reason,requirements}] }`（审计自身失败时降级为 `ok:null` + `error.code/message`，不 500） |
 | POST | `/reload` | — | `{ ok, mode, reason?, restoredPatch:boolean }` |
 | POST | `/import-pin` | `{path?}` | `{ ok, pin }` |
@@ -154,16 +154,19 @@ export function compareVersions(a, b): -1|0|1        // semver 含 prerelease
 export function decideUpgrade({pinned, latest, policy, runningTurns}): {action, reason}
 export async function lookupLatest(profileDir, exec, opts): {latest}   // pnpm view rea-agents version，60s 超时，错误分类
 export async function probeServer(profileDir, opts): {serverInfo, toolCount, toolNames}  // 握手：initialize→tools/list 分页
+export function addArguments(version): string[]        // ['add','--save-exact','--config.strictDepBuilds=false','rea-agents@<ver>']
+export async function installPackage(exec, cwd, version, opts): {stdout, tolerated?}
 export async function upgradeRea(home, profileDir, version, {exec, log}): UpgradeResult
 export async function rollback(home, profileDir, {exec, log}): void
 ```
 `upgradeRea` 流程：**影子预检 → 升级 → 握手复验 → 失败回滚**（不可跳过）：
-1. `staging/<version>/` 建最小 `package.json`，`pnpm add rea-agents@<ver> --save-exact`（同 profile 的 registry/.npmrc 设置，`--config.minimum-release-age-exclude` 仅在用户显式 `acceptFresh` 时使用）；
+1. `staging/<version>/` 建最小 `package.json`，`installPackage()` → `pnpm add rea-agents@<ver> --save-exact --config.strictDepBuilds=false`（同 profile 的 registry/.npmrc 设置，`--config.minimum-release-age-exclude` 仅在用户显式 `acceptFresh` 时使用）；
 2. 用 staging 副本跑 `probeServer`（15s inline: 直接 spawn `node staging/node_modules/rea-agents/scripts/rea.mjs mcp`）；
-3. 通过后 `promoteVersion`（profile 内 `pnpm add --save-exact rea-agents@<ver>`）；
+3. 通过后 `promoteVersion`（profile 内同样走 `installPackage`）；
 4. 再 `probeServer(profile)`；失败 → `pnpm add rea-agents@<retained.from>` 回滚 + 报 `rollback_failed`/`preflight_failed`；
 5. 清理 staging（保留最近 1 份供排错）。
 `toolCount` 期望：`>= 200`（低于则视为预检失败），并记录 `serverInfo.version === <ver>`。
+`installPackage` 的三条规则：① 永远带 `--config.strictDepBuilds=false`（pnpm 11 默认把未审批的构建脚本当错误，REA 的可选依赖 `frida` 属于可安全跳过的一类）；② 若 pnpm 以 `ERR_PNPM_IGNORED_BUILDS` 失败但 `installedVersion(cwd) === version`，记 `pin.build_scripts_ignored` 警告后继续（包已就位）；③ 其它失败一律 `coded('install_failed', …)`，消息带退出码与 stderr 末尾 1200 字符——不要把 pnpm 错误压成空消息。
 
 ### lib/reload.js
 ```js
@@ -180,15 +183,16 @@ export function compareVersions(left, right)
 export function parseRange(range)
 export function satisfies(version, range, options)
 export function evaluateCompat(manifest, runtimeVersion)   // { name, version, runtimeVersion, ok, requirements }
-export async function readVersionExemptions(profileDir)    // { file, present, exemptions:{'pkg@ver':[runtime]}, warnings:[] }
-export async function auditProfile(profileDir, runtimeVersion, options)   // 额外返回 exemptions/exempted
+export function isExactVersion(value)                // 与宿主 isExactPluginVersion 等价
+ export async function readVersionExemptions(profileDir)    // { file, present, exemptions:{'pkg@ver':[runtime]}, warnings:[], rewritable:boolean }
+export async function auditProfile(profileDir, runtimeVersion, options)   // 额外返回 exemptions{…,rewritable}/exempted
 export function auditRows(rows, options)                   // rows 可以是数组或 generator
 export function runtimeCandidates(ctx)                     // 候选 manifest 路径，按权威性排序
 export async function detectRuntimeInfo(ctx, explicit)     // { version, source } | { null, null }
 export async function detectRuntimeVersion(ctx, explicit)
 export async function compatSnapshot(ctx, profileDir, options) // HTTP 层一次算完
 ```
-`CompatIssue = { name, version, requirements, remedy }`，`CompatRow = { id, name, version, disabled, reason, requirements }`，
+`CompatIssue = { name, version, requirements, remedy, exempted }`，`CompatRow = { id, name, version, disabled, reason, requirements }`，
 `reason ∈ incompatible_requirements | disabled_by_host | requirements_unmet | null`。
 
 判定规则必须与宿主**一致**（否则诊断会把没问题的包报成问题）：`engines.dsh` 存在时只用它，否则
@@ -213,13 +217,15 @@ argv: `<profileDir> mcp`。行为：`powerpackHome()` → `composeEnv` → 应�
 export const name = 'dsh-rea-powerpack'
 export const inject = ['webServer']
 export function apply(ctx) { ... }
+export function summarizeAvailability(payload)   // { totalGroups, availableGroups, byReason, gaps[] }
 export default { name, inject, apply }
 ```
 - 路由注册：`ctx.effect(() => ctx.webServer.register({kind:'prefix', path:'/rea-powerpack', handler}))`
 - row 状态：`ctx.loader?.entries?.()`（**cordis 里是 generator**，必须 `Array.from` 物化；`Array.isArray` 判空会让 /state 永远 present:false、/reload 永远 restart-required）；`Entry.id` 带父前缀（`parentId:childId`），匹配要允许 `endsWith(':'+id)`；`Entry.disabled` 是 getter（会求值 `!!js`），取值必须 try/catch。以此找 `rea-powerpack-mcp`；`conflict`：若同时存在 `rea-agents-mcp`（dsh-rea-agents）→ `{kind:'server_name_conflict', detail:'dsh-rea-agents'}`
 - 后台任务：`setInterval`（`ctx.effect` 清理）按 `checkIntervalHours` 查新；`updatePolicy:'auto-idle'` 时**只在最近 10 分钟无活动**才升级——用 `ctx.get('agentLoop')`/session 活动时间不可靠，v0.1 判定规则简化为：距上次 `/state` 或任何 API 调用 >10 分钟且 `now - lastReload > 10min`；不满足则只置 `latestKnown` 并发通知。
 - 所有 pnpm 调用走 `execFile`，`cwd = profileDir`，`maxBuffer = 16MB`，超时 `INSTALL_TIMEOUT_MS = 15min`；不得使用 `shell:true`。
-- 兼容性诊断：`/state.compat` 用 `compatSnapshot(ctx, profileDir, { rows: ctx.loader?.entries?.() })` 算（`ctx` 原样传，`runtimeCandidates` 要用它探 profile 路径），整体 try/catch——manifest 读坏、Electron 外运行时都必须降级成 `compat: null` 而不是 500。`/doctor` 附 `compatOk`，`/report` 单列一段。**不要**替用户改 profile 依赖，只给可复制的 remedy。
+- 兼容性诊断：`/state.compat` 用 `compatSnapshot(ctx, profileDir, { rows: ctx.loader?.entries?.() })` 算（`ctx` 原样传，`runtimeCandidates` 要用它探 profile 路径），整体 try/catch——manifest 读坏、Electron 外运行时都必须降级成 `compat: null` 而不是 500。`/doctor` 附 `compatOk`、`compatExempted`、`compatBlocking`、`compatExemptions`、`compatRewritable`，`/report` 单列一段。**不要**替用户改 profile 依赖，只给可复制的 remedy。
+- 能力体检：`binary_session` 必须用 `{detail:'complete'}`（REA 6.10 起默认摘要只给 17 个大组，会把 60/90 报成 2/17），解析失败才回退默认参数；统计逻辑集中在导出的纯函数 `summarizeAvailability()`，`gaps` 只保留 `provider_unavailable`/`provider_missing` 且排除 `surface === 'jeb-provider'`。
 
 ## 6. cordis.patch.yml 契约（core 负责，语义不得改）
 
@@ -252,12 +258,13 @@ export default { name, inject, apply }
   }, PowerpackTab))
   ```
   `exports = { name, NS, inject: ['slots','locale'], apply }`；`dsh.client.inject` 必须列 `@deepseek-ai/dsh-client-ui-settings` 与 `@deepseek-ai/dsh-client-locale`。
-  第一行是概览摘要（如「引擎 9/13 · REA 6.8.0 · 50/76 组」），下面是完整面板。
+  第一行是概览摘要（如「引擎 13/13 · REA 6.10.1 · 60/90 组」），下面是完整面板。
 - 分区顺序：**① 概览行 → ② 引擎矩阵 → ③ REA 版本与更新 → ④ 能力体检 → ⑤ 维护（热重载/导入 pin/导出报告）**。
 - 交互必须给出三态：进行中（按钮 disabled + 文案）、成功（具体数字/版本）、失败（`error.code` 翻译 + 可展开 detail）。
 - i18n：client 自带 `DICT = { zh: {...}, en: {...} }`，key 集合必须完全一致（test 会校验）。语言选择：跟随界面 + 下拉 zh/en，存 localStorage `rea-powerpack.locale`。
 - 兼容性横幅：`compat.ok === false` 显示**红色故障**样式，逐条列 `包名@当前版本`、未满足的 requirement、`已被预检禁用` 标记、可复制的 pnpm remedy，并提示先 `POST /reload`（返回 `restart-required` 才重启）。
   `compat.ok === true && compat.exempted > 0` 显示**琥珀色提示**样式（「MCP 已挂载：存在已豁免的版本不匹配」，issue 徽章为 `已豁免`，仍给 remedy 并说明豁免会随运行时升级失效）。
+  `compat.rewritable === false`（宿主拒绝了 `compatibility.json` 且不会再自动改写它）时，在豁免/故障横幅里追加一行「请手工修正该文件」的提示；字段缺失时静默。
   `ok === true` 且 `exempted === 0`、或宿主没有 `compat` 字段时**完全静默**（旧宿主不能出现空横幅），且与旧的「MCP 行被禁用」灰条去重。数据先读 `/state.compat`，缺失时静默回退 `GET /compat`。
 - 严禁直接 fetch 非 `/rea-powerpack` 前缀的路由；严禁在浏览器里拼 pnpm 命令。
 
@@ -270,5 +277,5 @@ export default { name, inject, apply }
 
 ## 9. 版本与发布
 
-- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检：新增 `lib/compat.js`、`GET /compat`、`/state.compat`、`/doctor.compatOk`、`/report` 兼容性段与客户端横幅（宿主预检把 peer 不匹配的 loader 行静默 `disabled`，本插件负责把原因翻译成人话并给 remedy）。`0.1.6` 修复真宿主上的兼容性审计：Cordis 上下文对未注入服务抛错，`runtimeCandidates()` 直接读 `ctx.profileDir` 导致 `/state.compat` 恒 `null`、`/compat` 返回内部错误；改为 `readContext()` 安全取值 + `/compat` 降级快照，并加 Cordis 模拟回归测试。`0.1.7` 适配 DSH 0.2.2-rc.5 的兼容性豁免：新增 `readVersionExemptions()` 读取 profile 的 `compatibility.json`，`auditProfile` 区分 `exempted` 与 `blocking`（`ok` 只在没有未豁免 issue 时为真），`/compat` 与 `/state.compat` 暴露 `exempted`/`blocking`/`exemptions`，`/report` 与 `/doctor` 分开统计，客户端把「已豁免」渲染成琥珀色提示而非故障横幅。语义化：新增引擎=minor，修复=patch，破坏契约=major。
+- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检：新增 `lib/compat.js`、`GET /compat`、`/state.compat`、`/doctor.compatOk`、`/report` 兼容性段与客户端横幅（宿主预检把 peer 不匹配的 loader 行静默 `disabled`，本插件负责把原因翻译成人话并给 remedy）。`0.1.6` 修复真宿主上的兼容性审计：Cordis 上下文对未注入服务抛错，`runtimeCandidates()` 直接读 `ctx.profileDir` 导致 `/state.compat` 恒 `null`、`/compat` 返回内部错误；改为 `readContext()` 安全取值 + `/compat` 降级快照，并加 Cordis 模拟回归测试。`0.1.7` 适配 DSH 0.2.2-rc.5 的兼容性豁免：新增 `readVersionExemptions()` 读取 profile 的 `compatibility.json`，`auditProfile` 区分 `exempted` 与 `blocking`（`ok` 只在没有未豁免 issue 时为真），`/compat` 与 `/state.compat` 暴露 `exempted`/`blocking`/`exemptions`，`/report` 与 `/doctor` 分开统计，客户端把「已豁免」渲染成琥珀色提示而非故障横幅。`0.1.8` 对齐宿主更严格的豁免解析（`isExactVersion()`：拒绝 `v` 前缀/两段版本/前导零/range/BOM，允许 build metadata）并透传 `rewritable`，advice 给出可直接复制的 `dsh plugin allow-version … --accept-risk`；`lib/pin.js` 安装统一带 `--config.strictDepBuilds=false` 且失败详情不再丢失（`install_failed` 带退出码与 pnpm 输出）；体检改用 `binary_session {detail:'complete'}` 并抽出 `summarizeAvailability()`，REA 6.10.1 实测 263 个工具、60/90 组可用。语义化：新增引擎=minor，修复=patch，破坏契约=major。
 - 发布：源码仓库 `github.com/Zhishulo/dsh-rea-powerpack`（public，CI 4 腿全绿，tag `v0.1.3`）。npm：`registry.npmjs.org/dsh-rea-powerpack` 已发布（首版 `0.1.3`，用 granular access token + bypass 2FA）。安装走包名：桌面版 UI 填 `dsh-rea-powerpack`，web/tui `dsh plugin --profile web add dsh-rea-powerpack`（CLI 实际转发 pnpm）。发布后约 90 秒 packument 才可见，期间重发会得到 `409 Cannot publish over previously staged version`，属正常。

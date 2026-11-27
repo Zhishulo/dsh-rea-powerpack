@@ -12,7 +12,7 @@ Ghidra、JADX、WABT、frida 这些引擎得在这台机器上真的能跑。
 [![dsh market](https://img.shields.io/badge/dsh%20market-listed-2ea44f.svg)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Zhishulo__dsh-rea-powerpack.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](package.json)
-[![version](https://img.shields.io/badge/version-0.1.7-informational.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.1.8-informational.svg)](CHANGELOG.md)
 
 仓库：<https://github.com/Zhishulo/dsh-rea-powerpack> · npm：<https://www.npmjs.com/package/dsh-rea-powerpack>（源码、issue 与发行版都在这里）
 
@@ -40,22 +40,24 @@ dsh-rea-powerpack 干三件事：
 
 ## 装好之后，REA 变成什么样（本机实测）
 
-数字来自本机握手探针（`dev/verify-mcp.mjs` → `dev/.v2.json`，REA 6.8.0，
-Java 25 + Ghidra 12.1.4 + 托管引擎就位）：
+数字来自本机握手探针（`dev/verify-mcp.mjs`，REA **6.10.1**，
+Java 25 + Ghidra 12.1.4 + 托管引擎就位；6.8.0 时代的旧基线见 `dev/BASELINES.md`）：
 
 | 指标 | 实测值 | 说明 |
 | --- | --- | --- |
-| MCP 工具总数 | **229** | 装引擎不改变工具清单，改变的是「哪些组真的能用」 |
-| 可用工具组 | **50 / 76** | 剩余 26 组：11 组要先 `open_binary`（`target_required`）、13 组本平台不支持（`unsupported_host`）、2 组缺 JEB（`provider_missing`）|
-| 可用组内工具 | **142** | doctor 的 `toolsInAvailableGroups` |
+| MCP 工具总数 | **263** | 装引擎不改变工具清单，改变的是「哪些组真的能用」 |
+| 可用工具组 | **60 / 90** | 剩余 30 组：13 组要先 `open_binary`（`target_required`）、15 组本平台不支持（`unsupported_host`）、2 组缺 JEB（`provider_missing`）|
+| 可用组内工具 | **174** | 60 个可用组里声明的工具名去重后累加（REA 6.10 `detail:'complete'`） |
 | 引擎就绪 | **13 / 13** | 矩阵 21 行：13 项 Windows 可用（全部 `verified`），另 8 项 REA 本身不支持 Windows |
 | 握手耗时 | **约 0.5 s** | `initialize` + 分页 `tools/list` |
 
 **无引擎基线**（同一台机器、未注入任何 `REA_*`，裸启动 REA）：
-**42 / 77** 组可用，按 reason 分布 `target_required` 11 / `unsupported_host` 13 /
-`provider_unavailable` 7 / `provider_missing` 4。注入托管引擎后：
-`provider_unavailable` **7 → 0**，`provider_missing` **4 → 2**（只剩 JEB，商业软件不预装）。
-组数 77 → 76 是 JEB 相关两个组在注入后合并了一组，**工具总数始终是 229**。
+REA 6.8.0 时代是 **42 / 77** 组可用（`target_required` 11 / `unsupported_host` 13 /
+`provider_unavailable` 7 / `provider_missing` 4）。注入托管引擎后 `provider_unavailable` 归零，
+`provider_missing` 只剩 JEB 一组（商业软件不预装）。REA 6.10 把能力报告拆得更细：细组从 77 涨到 90、
+工具从 229 涨到 263，但注入引擎带来的**相对**收益没变——能修的都修了，剩下的全是「先开目标」或
+「本平台不支持」。注意 6.10 的默认摘要只给 17 个大组（本机会显示 2 组可用），必须用
+`binary_session {detail:'complete'}` 才能看到 60/90。
 
 复现基线：
 
@@ -63,7 +65,8 @@ Java 25 + Ghidra 12.1.4 + 托管引擎就位）：
 REA_POWERPACK_HOME=/tmp/rea-empty node dev/verify-mcp.mjs --launcher "<repo>/lib/rea-mcp.mjs" --list-tools   # 空目录 = 不注入任何引擎
 ```
 
-产物见 [dev/BASELINES.md](dev/BASELINES.md)（两组基线：`42/77` 与 `50/76`，附复现命令）与
+产物见 [dev/BASELINES.md](dev/BASELINES.md)（6.8.0 的两组历史基线 `42/77`、`50/76`，以及 6.10.1 的
+当前基线 `60/90`，附复现命令）与
 `dev/baseline-no-engines.json`（含命令、时间戳与完整 unavailable 列表）。
 
 > `dev/` 只随本仓库分发、不进 npm 包，复现命令在 clone 出来的仓库根目录执行。
@@ -77,7 +80,7 @@ REA_POWERPACK_HOME=/tmp/rea-empty node dev/verify-mcp.mjs --launcher "<repo>/lib
 要求 **Node >= 22.19.0**（REA 自身要求），DSH 桌面版 / web / tui 均可。
 
 > **发布状态**：已发布到 npm —— <https://www.npmjs.com/package/dsh-rea-powerpack>
-> （首版 `0.1.3`，当前 `0.1.7`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免）。
+> （首版 `0.1.3`，当前 `0.1.8`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免，`0.1.8` 对齐宿主的严格豁免校验并适配 REA 6.10 的能力分组）。
 
 ### npm 安装（推荐）
 
@@ -191,8 +194,9 @@ sigrok、pwntools、wakaru、process-capture）：卡片会以 `unsupported_host
 ## 更新与回滚
 
 - **检查**：走配置档自己的 registry，只读，不改 pin。
-- **升级**：影子目录安装 → 影子体检（版本 + 工具数）→ 正式安装 → 复检 → 固定。
-  失败自动回滚；坏版本进 `withheldBuilds`。
+- **升级**：影子目录安装（带 `--config.strictDepBuilds=false`，pnpm 11 不再因依赖构建脚本审批而失败）
+  → 影子体检（版本 + 工具数 ≥ 200）→ 正式安装 → 复检 → 固定。失败自动回滚；坏版本进 `withheldBuilds`。
+  失败详情带 pnpm 退出码与 stderr 末尾，不再只有一行 `Command failed`。
 - **回滚**：回到 `pin.retained.from`；回滚同样体检。
 - **自动策略**：`notify` / `auto-idle` / `manual`，忙碌时不会自动动。
 - **热重载**：能热就热（`mode: hot`），不能就明说 `restart-required`。

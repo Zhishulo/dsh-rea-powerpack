@@ -96,7 +96,20 @@ curl.exe -s "http://127.0.0.1:54329/rea-powerpack/state"
 
 注意：豁免是「精确 `package@version` + 精确运行时版本」的二元组，DSH 一升级运行时变了，
 旧豁免**立即失效**，不要指望它跨版本兜底；它适合临时验证，不适合当长期修复。更推荐直接
-按上面的 remedy 把依赖升到运行时版本。
+按上面的 remedy 把依赖升到运行时版本。需要放行时优先用 CLI 写入，格式由宿主校验：
+
+```powershell
+# 参数必须是精确的 包@版本 与 精确的 DSH 版本；--accept-risk 不能省
+dsh plugin allow-version @deepseek-ai/dsh-mcp-client@0.2.1-rc.3 --dsh-version 0.2.2-rc.5 --accept-risk
+dsh plugin version-exemptions      # 查看当前生效的授权
+dsh plugin revoke-version <包@版本>
+```
+
+**豁免文件写得让自己无效**是最常见的坑：宿主只接受精确三段版本（`1.2.3`，可带 `-rc.1`、`+build`），
+`1.2`、`v1.2.3`、`01.2.3`、range、以及**带 BOM 的 JSON** 都会被整份忽略。宿主的判定结果是
+`rewritable`：为 `false` 时它已经拒绝了这个文件的一部分，并且不会再自动改写它——`/compat` 与
+`/doctor` 会如实报 `compatRewritable: false`，卡片上也会提示「按提示手工修正该文件」，而不是
+假装豁免成功。修正后 `POST /reload` 再复验即可。
 
 **为什么插件不直接帮你改 profile**：改依赖属于宿主的领地。插件只读 profile 的 `package.json`
 与已装包的 manifest，算出「哪个包、差哪个版本、该跑什么命令」，然后把命令交给你复制——
@@ -181,18 +194,20 @@ curl.exe -s "http://127.0.0.1:54329/rea-powerpack/state"
 - 卡片上的「最近体检时间」来自 `state.json`，超过检查间隔会标记 stale；
 - 点「运行体检」强制刷新，结果同时写回 `state.json`。
 
-## 7.5 doctor 报 `node missing_dependency`（REA 6.8.0 要求 Node >= 24.22.1）
+## 7.5 doctor 报 `node missing_dependency`（REA 要求 Node 22.23.4+ / 24.22.1+ / 26.12.1+）
 
 **症状**：能力体检里出现 `node` 缺失、reason `missing_dependency`；但 REA 本身工作正常，
-229 个工具都在。
+263 个工具都在。
 
-**原因**：REA 6.8.0 的 `rea doctor` 自带一条 Node 版本检查，要求 **Node >= 24.22.1**。
-而 Harness 桌面版内嵌的是 Electron 44.7.0 的 Node **24.21.0**，系统 Node 常见为 24.19.0，
-两者都低于门槛。这是 doctor 的**自检项**，不是 REA 不能用。
+**原因**：REA 的 `rea doctor` 自带一条 Node 版本检查（6.10.1 的 `engines.node` 是
+`^22.23.4 || ^24.22.1 || >=26.12.1`）。而 Harness 桌面版内嵌的是 Electron 44.7.0 的
+Node **24.21.0**，系统 Node 常见为 24.19.0，两者都低于 24.22.1 这条线（22.x 用户则要 ≥ 22.23.4）。
+这是 doctor 的**自检项**，不是 REA 不能用——启动器 `lib/rea-mcp.mjs` 会在检测到版本不足时
+自动改用系统 Node 重新执行自己（stderr 会打印 `re-executing with …`）。
 
 **处理**：
 
-1. 把系统 Node 升到 **24.22.1 或更高**（`node -v` 确认）；
+1. 把系统 Node 升到 **24.22.1 或更高**（或 22.23.4 / 26.12.1 以上的对应分支；`node -v` 确认）；
 2. 重启 DSH，让 `rea-mcp` 启动器用系统 Node 重新执行自己（启动器会在需要时做这一步）；
 3. 再跑一次体检，`node` 这条应从缺口里消失。
 

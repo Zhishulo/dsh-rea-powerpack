@@ -125,26 +125,36 @@ const run = async () => {
   };
 
   // Ask REA itself which tool groups are unavailable, and why.
-  // Shape (verified against live REA 6.8.0): result.tool_availability = {
+  // Shape (verified against live REA 6.10.1): result.tool_availability = {
   //   client_requirements: {...}, groups: [{ names[], surface, effects[], annotations[],
   //   available, reason, remediation, default_mode_available, modes }] }
+  // REA 6.10's default `detail:'summary'` collapses this to 17 coarse groups that
+  // do not even carry `surface`, which made the JEB exclusion below silently fail;
+  // always ask for the complete report (fall back to the default for older REA).
   if (tools.some((t) => t.name === 'binary_session')) {
     try {
-      const res = await request('tools/call', { name: 'binary_session', arguments: {} }, 180000);
-      const text = (res.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-      let parsed = null;
-      try { parsed = JSON.parse(text); } catch {}
-      const avail = parsed?.result?.tool_availability || parsed?.tool_availability || {};
-      const groups = Array.isArray(avail.groups) ? avail.groups : [];
+      const readAvailability = async (args) => {
+        const res = await request('tools/call', { name: 'binary_session', arguments: args }, 180000);
+        const text = (res.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch {}
+        const avail = parsed?.result?.tool_availability || parsed?.tool_availability || {};
+        return { parsed, avail, groups: Array.isArray(avail.groups) ? avail.groups : [] };
+      };
+      let { parsed, avail, groups } = await readAvailability({ detail: 'complete' });
+      if (groups.length === 0) ({ parsed, avail, groups } = await readAvailability({}));
       const isDown = (g) => g.available === false;
       const down = groups.filter(isDown);
       const byReason = {};
       for (const g of down) byReason[g.reason || 'unknown'] = (byReason[g.reason || 'unknown'] || 0) + 1;
+      const availableNames = new Set();
+      for (const g of groups) if (!isDown(g)) for (const name of (g.names || [])) availableNames.add(name);
       out.availability = {
         clientRequirements: avail.client_requirements || null,
+        detail: parsed?.result?.detail || parsed?.detail || null,
         groups: groups.length,
         available: groups.length - down.length,
-        toolsInAvailableGroups: groups.filter((g) => !isDown(g)).reduce((n, g) => n + (g.names?.length || 0), 0),
+        toolsInAvailableGroups: availableNames.size,
         byReason,
         unavailable: down.map((g) => ({
           surface: g.surface,

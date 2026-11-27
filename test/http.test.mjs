@@ -337,3 +337,56 @@ test('http: POST /update without a version is rejected before any install', { sk
   assert.equal(res.json.ok, false);
   assert.ok(['bad_request', 'pin_conflict', 'rea_missing', 'no_such_version', 'preflight_failed'].includes(res.json.error.code), 'stable code, got ' + res.json.error.code);
 });
+
+// ------------------------------------------------- capability group shapes --
+// REA 6.10 answers binary_session with coarse groups by default and with the real
+// per-surface groups only for detail:'complete'. Both shapes are normalised, and
+// target_required / jeb-provider must not be reported as fixable gaps.
+
+test('index: capability groups are counted from either binary_session shape', { skip: missing }, async () => {
+  const mod = await import(pathToFileURL(indexFile).href);
+  assert.equal(typeof mod.summarizeAvailability, 'function');
+  const nested = {
+    result: {
+      tool_availability: {
+        groups: [
+          { names: ['a'], available: true },
+          { names: ['b', 'c'], available: false, reason: 'provider_missing', remediation: 'Install x', surface: null },
+          { names: ['d'], available: false, reason: 'target_required', surface: 'official' },
+          { names: ['e'], available: false, reason: 'provider_missing', remediation: 'JEB', surface: 'jeb-provider' },
+        ],
+      },
+    },
+  };
+  const summary = mod.summarizeAvailability(nested);
+  assert.equal(summary.totalGroups, 4);
+  assert.equal(summary.availableGroups, 1);
+  assert.deepEqual(summary.byReason, { provider_missing: 2, target_required: 1 });
+  assert.equal(summary.gaps.length, 1);
+  assert.equal(summary.gaps[0].reason, 'provider_missing');
+  assert.equal(summary.gaps[0].remedy, 'Install x');
+  assert.equal(summary.gaps[0].count, 2);
+  assert.deepEqual(summary.gaps[0].tools, ['b', 'c']);
+
+  const flat = mod.summarizeAvailability({ tool_availability: { groups: [{ available: true }] } });
+  assert.equal(flat.totalGroups, 1);
+  assert.equal(flat.availableGroups, 1);
+  assert.deepEqual(flat.gaps, []);
+});
+
+test('index: the complete report scales to the 90-group / 60-available shape', { skip: missing }, async () => {
+  const mod = await import(pathToFileURL(indexFile).href);
+  const groups = [];
+  for (let index = 0; index < 90; index += 1) {
+    groups.push(
+      index < 60
+        ? { names: ['tool-' + index], available: true }
+        : { names: ['tool-' + index], available: false, reason: 'target_required', surface: 'group-' + index },
+    );
+  }
+  const summary = mod.summarizeAvailability({ result: { tool_availability: { groups: groups } } });
+  assert.equal(summary.totalGroups, 90);
+  assert.equal(summary.availableGroups, 60);
+  assert.deepEqual(summary.byReason, { target_required: 30 });
+  assert.deepEqual(summary.gaps, [], 'a target_required lane is not a broken engine');
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -353,6 +353,95 @@ test('pin: state files are created under the powerpack home only', async () => {
   try {
     await writePin(home, { version: '6.5.0' });
     assert.equal(existsSync(join(home, 'pin.json')), true);
+  } finally {
+    await cleanup(home);
+  }
+});
+
+// ----------------------------------------------- pnpm 11 build-script policy --
+// pnpm 11 exits 1 after a COMPLETED install when a dependency build script has not
+// been approved (ERR_PNPM_IGNORED_BUILDS). rea-agents pulls frida, whose binding is
+// prebuilt here, so the upgrade must not report that as a failure - and when the
+// install really fails, the user needs pnpm's own output, not 'Command failed'.
+
+test('pin: installs pass --config.strictDepBuilds=false and still save the exact version', async () => {
+  const { addArguments } = await import('../lib/pin.js');
+  assert.deepEqual(addArguments('6.10.1'), ['add', '--save-exact', '--config.strictDepBuilds=false', 'rea-agents@6.10.1']);
+});
+
+test('pin: a completed install is accepted when pnpm only skipped a build script', async () => {
+  const home = await makeHome();
+  try {
+    const { installPackage } = await import('../lib/pin.js');
+    const seen = [];
+    const logs = [];
+    const exec = async (command, args, options) => {
+      seen.push([command, ...args].join(' '));
+      await mkdir(join(options.cwd, 'node_modules', 'rea-agents'), { recursive: true });
+      await writeFile(join(options.cwd, 'node_modules', 'rea-agents', 'package.json'), JSON.stringify({ name: 'rea-agents', version: '6.10.1' }), 'utf8');
+      const error = new Error('Command failed: pnpm.cmd add --save-exact rea-agents@6.10.1');
+      error.code = 1;
+      error.stderr = '[ERR_PNPM_IGNORED_BUILDS] Ignored build scripts: frida@17.23.2\n\nRun "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.\n';
+      throw error;
+    };
+    const result = await installPackage(exec, home, '6.10.1', {
+      log: async (level, event, data) => logs.push([level, event, data]),
+    });
+    assert.equal(result.tolerated, 'ignored_build_scripts');
+    assert.match(seen.join('\n'), /--config\.strictDepBuilds=false/);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0][0], 'warn');
+    assert.equal(logs[0][1], 'pin.build_scripts_ignored');
+    assert.equal(logs[0][2].version, '6.10.1');
+    assert.match(logs[0][2].output, /frida/);
+  } finally {
+    await cleanup(home);
+  }
+});
+
+test('pin: a real install failure reports pnpm output instead of the generic command line', async () => {
+  const home = await makeHome();
+  try {
+    const { installPackage } = await import('../lib/pin.js');
+    const exec = async () => {
+      const error = new Error('Command failed: pnpm.cmd add --save-exact rea-agents@6.10.1');
+      error.code = 1;
+      error.stderr = ' ERR_PNPM_FETCH_404  GET https://registry.example/rea-agents: Not Found - 404\n';
+      throw error;
+    };
+    await assert.rejects(
+      () => installPackage(exec, home, '6.10.1'),
+      (error) => {
+        assert.equal(error.code, 'install_failed');
+        assert.match(error.message, /Exit code 1/);
+        assert.match(error.message, /ERR_PNPM_FETCH_404/);
+        return true;
+      },
+    );
+  } finally {
+    await cleanup(home);
+  }
+});
+
+test('pin: upgrade surfaces the pnpm output when the staging install fails', async () => {
+  const home = await makeHome();
+  try {
+    const { upgradeRea } = await import('../lib/pin.js');
+    const exec = async () => {
+      const error = new Error('Command failed: pnpm.cmd add --save-exact rea-agents@6.10.1');
+      error.code = 1;
+      error.stderr = ' ERR_PNPM_EPERM  EPERM: operation not permitted, mkdir \'C:\\tmp\\x\'\n';
+      throw error;
+    };
+    await assert.rejects(
+      () => upgradeRea(home, home, '6.10.1', { exec, log: silent }),
+      (error) => {
+        assert.equal(error.code, 'install_failed');
+        assert.match(error.message, /ERR_PNPM_EPERM/);
+        assert.doesNotMatch(error.message, /^Command failed: pnpm\.cmd add --save-exact rea-agents@6\.10\.1\n$/);
+        return true;
+      },
+    );
   } finally {
     await cleanup(home);
   }
