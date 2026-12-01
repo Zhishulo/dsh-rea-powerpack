@@ -4,6 +4,30 @@
 
 - 无。
 
+## 0.1.9 — CI 门禁加固（`lib/` 无语义变更）
+
+0.1.8 的发布提交在 GitHub Actions 上四个平台全红，但插件本身是好的：新增的 `/doctor` 豁免拆分测试断言
+必须 `200`，而 `/doctor` 会 spawn profile 里 pin 的 REA MCP；`profileDir(ctx)` 在没有 `profileContext` 时
+回退到真实的 `~/.dsh`，于是**装了 REA 的开发机过、干净 runner 拿到 502**。这一版只动测试与 CI。
+
+### 修复
+
+- `test/http.test.mjs`：`boot()` 把 `DSH_HOME` / `DSH_PROFILE` 一并指向临时目录并在收尾恢复，测试不再读开发者
+  真实 profile（注释写明了原委）；`/doctor` 断言改为「`200` 则校验 `compatExempted` / `compatBlocking` 是数字，
+  否则必须 `502` 且 `error.code` ∈ `rea_missing|verify_failed|profile_unwritable`」。本机现在也走 502 分支，
+  与干净 CI runner 等价。
+
+### 新增
+
+- `.github/workflows/ci.yml`：`Run tests` 改 `bash` + `pipefail` + `tee`，并在 `if: failure()` 时用 `::error::`
+  注解 `not ok` / `ERR_*` / `expected…actual` 行——上游 job 日志下载要 admin 权限（`403 Must have admin rights`），
+  有了注解，工作流失败不用下载日志就能看到失败断言。
+
+### 已知限制
+
+- 本版对 `lib/` 与 0.1.8 完全一致（只改测试与 CI）；之所以照常发版，是为了让 tag / GitHub Release 指向绿提交、
+  且 `npm view` 与仓库 HEAD 语义对齐。
+- 0.1.8 段落里的「全套 132 个测试」是笔误，实际为 126，已在本版更正。
 ## 0.1.8 — 对齐 DSH 0.2.2-rc.5 的严格豁免校验，并适配 REA 6.10 的能力分组
 
 这一版对齐两处上游变化：宿主把 `compatibility.json` 的解析收紧成**精确 semver**（`v` 前缀、两段版本、
@@ -37,7 +61,7 @@
   全部能力（2 可用），新逻辑按细组统计（90 组 / 60 可用），并继续排除 `jeb-provider` 的 `provider_missing`。
 - `test/compat.test.mjs` 新增 5 组用例（严格版本语料、BOM、缩写键/非法值、`rewritable` 四分支、advice 命令），
   `test/pin.test.mjs` 新增 4 组（安装参数、忽略构建脚本的容忍、失败详情透传），`test/http.test.mjs` 新增
-  `summarizeAvailability` 两条（含 `jeb-provider` 排除）。全套 132 个测试。
+  `summarizeAvailability` 两条（含 `jeb-provider` 排除）。全套 126 个测试（发布时误写为 132，0.1.9 更正）。
 
 ### 已知限制
 
