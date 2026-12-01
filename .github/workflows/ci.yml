@@ -30,7 +30,24 @@ jobs:
         run: npm --version
 
       - name: Run tests
-        run: npm test
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test-report.txt
+
+      - name: Surface the failing test output
+        if: failure()
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            let text = "";
+            try { text = fs.readFileSync("test-report.txt", "utf8"); } catch { text = "(no test report captured)"; }
+            const lines = text.split(/\r?\n/);
+            const hit = lines.filter((l) => /not ok|Error|ERR_|expected|actual|tests |pass |fail |Cannot find|throw/.test(l));
+            const payload = (hit.length ? hit : lines.slice(-40)).slice(0, 60).join("\n");
+            console.log("::error::" + payload.replace(/%/g, "%25").replace(/\r/g, "").replace(/\n/g, "%0A"));
+          '
 
       - name: Lint (syntax check every core file)
         run: npm run lint
