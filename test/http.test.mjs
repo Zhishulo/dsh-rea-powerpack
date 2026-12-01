@@ -86,7 +86,14 @@ async function loadPlugin() {
 async function boot(t, options = {}) {
   const home = await mkdtemp(join(tmpdir(), 'rea-powerpack-http-'));
   const previousHome = process.env.REA_POWERPACK_HOME;
+  const previousDshHome = process.env.DSH_HOME;
+  const previousProfile = process.env.DSH_PROFILE;
   process.env.REA_POWERPACK_HOME = home;
+  // Keep the profile lookup inside the throwaway directory as well. Without
+  // this the tests silently use the developer's real ~/.dsh profile, so a
+  // machine with REA installed passes while a clean CI runner fails.
+  process.env.DSH_HOME = home;
+  process.env.DSH_PROFILE = 'desktop';
   const registration = { spec: null };
   const disposers = [];
   const ctx = {
@@ -132,6 +139,10 @@ async function boot(t, options = {}) {
     }
     if (previousHome === undefined) delete process.env.REA_POWERPACK_HOME;
     else process.env.REA_POWERPACK_HOME = previousHome;
+    if (previousDshHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousDshHome;
+    if (previousProfile === undefined) delete process.env.DSH_PROFILE;
+    else process.env.DSH_PROFILE = previousProfile;
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
   });
 
@@ -178,10 +189,17 @@ test('http: /compat, /doctor and /report expose the exemption split', { skip: mi
   assert.equal(typeof body.advice, 'string');
 
   const doctor = await call(registration, 'GET', '/rea-powerpack/doctor');
-  assert.equal(doctor.statusCode, 200);
-  const summary = doctor.json;
-  assert.equal(typeof summary.compatExempted, 'number');
-  assert.equal(typeof summary.compatBlocking, 'number');
+  // The doctor spawns the pinned REA MCP, so it only answers 200 when this
+  // throwaway profile actually has REA installed. Fresh profiles (CI, a new
+  // machine) answer with a coded 502 instead; both shapes must stay stable.
+  if (doctor.statusCode === 200) {
+    const summary = doctor.json;
+    assert.equal(typeof summary.compatExempted, 'number');
+    assert.equal(typeof summary.compatBlocking, 'number');
+  } else {
+    assert.equal(doctor.statusCode, 502);
+    assert.match(String(doctor.json.error.code), /^(rea_missing|verify_failed|profile_unwritable)$/);
+  }
 
   const report = await call(registration, 'GET', '/rea-powerpack/report');
   assert.equal(report.statusCode, 200);
