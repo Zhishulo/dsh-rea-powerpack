@@ -242,18 +242,19 @@ export default { name, inject, apply }
         args: !!js "(() => { const profile = process.env.DSH_PROFILE_DIR || ctx.dshHomePath('profiles', process.env.DSH_PROFILE || 'desktop'); return [profile + '/node_modules/dsh-rea-powerpack/lib/rea-mcp.mjs', profile, 'mcp']; })()"
         env:
           ELECTRON_RUN_AS_NODE: '1'
+        startupTimeoutMs: 900000
         toolCallTimeoutMs: 900000
         failOnStartupError: false
 ```
-理由：`serverName: rea` 保住 `mcp__rea__*` 前缀；`toolCallTimeoutMs` 提高到 15 分钟（Ghidra 反编译远程大二进制默认 60s 必超时）；id 用 `rea-powerpack-mcp` 与 `dsh-rea-agents` 的 `rea-agents-mcp` 区分，互不覆盖。
+  理由：`serverName: rea` 保住 `mcp__rea__*` 前缀；显式设置 `startupTimeoutMs`，启动与 `toolCallTimeoutMs` 均提高到 15 分钟（Ghidra 反编译远程大二进制默认 60s 必超时）；id 用 `rea-powerpack-mcp` 与 `dsh-rea-agents` 的 `rea-agents-mcp` 区分，互不覆盖。
 
 ## 7. 客户端 UI 契约（ui 负责）
 
 - 文件：`lib/client.js`，lazy-CJS：`window.__ModuleLoader__.load({ id:'dsh-rea-powerpack', factory:(require)=>{...} })`，只依赖 `require('react')`。
-- 座位：DSH 设置页的插件 tab —— slot `settings.plugins.tab`。注册形状：
+- 座位：DSH 0.3 设置页分区 —— slot `settings.section`（由 `settings.section.view` 渲染）。注册形状：
   ```js
-  ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
-    name: 'settings.plugins.tab', id: 'dsh-rea-powerpack', order: 20,
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'dsh-rea-powerpack', order: 20,
     label: () => hostT('tab'), locale: NS, inject: () => ({ powerpackT: hostT }),
   }, PowerpackTab))
   ```

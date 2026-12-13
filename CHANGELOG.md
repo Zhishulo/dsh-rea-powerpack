@@ -4,6 +4,33 @@
 
 - 无。
 
+## 0.2.0 — 适配 DSH 0.3.0-rc.1
+
+这一版对齐 DSH 0.3 的两处宿主契约变化，并把 `@deepseek-ai/dsh` peer 范围收敛到
+`>=0.3.0-rc.1 <0.4.0-0`；设置页已改用新版插槽，旧版 DSH 请继续使用 `0.1.9`。兼容性预检算法未改：仍由 `engines.dsh` 优先决定，否则检查 DSH peer；
+`workspace:` peer 范围、精确版本豁免与预发布版本语义也与宿主一致。
+
+### 修复
+
+- `cordis.patch.yml`：为 REA stdio MCP 行显式增加 `startupTimeoutMs: 900000`，
+  与现有的 15 分钟 `toolCallTimeoutMs` 对齐，给 Ghidra 等引擎留足冷启动预算。
+  该字段在新版 MCP schema 中仍是可选；`serverName: rea` 不变，工具仍以 `mcp__rea__*` 暴露。
+- `lib/client.js`：设置页注册从已移除的 `settings.plugins.tab` 迁移到 `settings.section`，
+  继续以 `dsh-rea-powerpack` / order 20 注册同一张卡片。DSH 0.3 通过
+  `settings.section.view` 渲染所有分区；旧的插件页插槽不再显示该卡片。
+
+### 新增
+
+- `test/dsh-host-contract.test.mjs`：锁定 DSH 0.3.0-rc.1 无豁免通过、旧版宿主不被错误放行、0.4
+  不误放行、MCP 启动/调用超时显式存在，以及客户端不再引用旧插槽。
+- `test/client-bundle.mjs`：客户端注册断言更新为新设置分区，并验证注入的翻译器与 locale
+  字典保持不变。
+
+### 升级提示
+
+- 建议 DSH 0.3 用户升级到 `0.2.0` 或更高版本，无需 `allow-version` 豁免。
+- 更新后重启 DSH，使设置分区与 MCP 启动超时同时生效。
+
 ## 0.1.9 — CI 门禁加固（`lib/` 无语义变更）
 
 0.1.8 的发布提交在 GitHub Actions 上四个平台全红，但插件本身是好的：新增的 `/doctor` 豁免拆分测试断言

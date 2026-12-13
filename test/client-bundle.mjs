@@ -219,7 +219,7 @@ function loadBundle() {
     },
     slots: {
       inject: function inject(name, factory) {
-        assert.equal(name, 'settings.plugins.tab');
+        assert.equal(name, 'settings.section');
         return factory();
       },
       register: function register(specInput, component) {
@@ -262,10 +262,10 @@ test('client bundle: lazy-CJS envelope exposes the plugin shape', function () {
   assert.deepEqual(loaded.required, ['react'], 'the bundle requires React and nothing else');
 });
 
-test('client bundle: contributes one Settings → Plugins tab', function () {
+test('client bundle: contributes one DSH 0.3 Settings section', function () {
   const loaded = loadBundle();
   assert.ok(loaded.seat.spec !== null, 'slots.register was called');
-  assert.equal(loaded.seat.spec.name, 'settings.plugins.tab');
+  assert.equal(loaded.seat.spec.name, 'settings.section');
   assert.equal(loaded.seat.spec.id, 'dsh-rea-powerpack');
   assert.equal(loaded.seat.spec.order, 20);
   assert.equal(loaded.seat.spec.locale, 'dsh-rea-powerpack');

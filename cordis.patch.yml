@@ -8,8 +8,9 @@
 # an existing dsh-rea-agents install cannot shadow/override this row.
 #
 # args resolution: DSH_PROFILE_DIR when the loader exposes it, else the standard
-# ~/.dsh/profiles/<profile> location. Tool call timeout is raised to 15 minutes
-# because Ghidra decompilation of large remote binaries routinely exceeds 60s.
+# ~/.dsh/profiles/<profile> location. Startup and tool call timeouts are raised to
+# 15 minutes because Ghidra decompilation of large remote binaries routinely
+# exceeds 60s. Set the startup budget explicitly as well.
 
 - insert:
     - id: rea-powerpack
@@ -23,5 +24,6 @@
         args: !!js "(() => { const profile = process.env.DSH_PROFILE_DIR || ctx.dshHomePath('profiles', process.env.DSH_PROFILE || 'desktop'); return [profile + '/node_modules/dsh-rea-powerpack/lib/rea-mcp.mjs', profile, 'mcp']; })()"
         env:
           ELECTRON_RUN_AS_NODE: '1'
+        startupTimeoutMs: 900000
         toolCallTimeoutMs: 900000
         failOnStartupError: false

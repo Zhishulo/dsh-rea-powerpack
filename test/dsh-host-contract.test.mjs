@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { evaluateCompat } from '../lib/compat.js';
+
+const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const manifest = JSON.parse(read('package.json'));
+
+test('DSH host contract: 0.3.0-rc.1 is supported without a version exemption', () => {
+  const result = evaluateCompat(manifest, '0.3.0-rc.1');
+  assert.equal(result.ok, true, JSON.stringify(result.requirements));
+  assert.deepEqual(result.requirements, {}, 'the 0.3 runtime satisfies the peer range directly');
+});
+
+test('DSH host contract: the peer range covers 0.3 and excludes other hosts', () => {
+  for (const version of ['0.3.0-rc.1', '0.3.0']) {
+    assert.equal(evaluateCompat(manifest, version).ok, true, version);
+  }
+  for (const version of ['0.1.9', '0.2.2-rc.5', '0.4.0-rc.1', '0.4.0']) {
+    assert.equal(evaluateCompat(manifest, version).ok, false, version);
+  }
+});
+
+test('DSH host contract: stdio startup and tool timeouts are explicit', () => {
+  const patch = read('cordis.patch.yml');
+  assert.match(patch, /^\s+startupTimeoutMs: 900000$/m);
+  assert.match(patch, /^\s+toolCallTimeoutMs: 900000$/m);
+  assert.match(patch, /^\s+failOnStartupError: false$/m);
+});
+
+test('DSH host contract: the client uses the 0.3 Settings section slot', () => {
+  const client = read('lib/client.js');
+  assert.match(client, /var SLOT_NAME = 'settings\.section';/);
+  assert.doesNotMatch(client, /settings\.plugins\.tab/);
+});
