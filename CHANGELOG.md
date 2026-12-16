@@ -1,8 +1,31 @@
 # Changelog
 
-## [Unreleased]
+## 0.2.1 — 适配 DSH 0.3.0-rc.2
 
-- 无。
+这一版把最低运行时从 `0.3.0-rc.1` 对齐到当前安装的 `0.3.0-rc.2`，并补充对应的宿主契约
+回归测试。设置分区、MCP 行 id、`serverName: rea`、15 分钟启动/调用超时与工具前缀
+`mcp__rea__*` 均保持不变；不需要 `allow-version` 豁免。
+
+### 修复
+
+- `package.json`：peer 范围收敛为 `>=0.3.0-rc.2 <0.4.0-0`，明确 `0.3.0-rc.1` 不再由新版本声明支持。
+- 升级文档：补充 profile 直接固定旧版 `@deepseek-ai/dsh-mcp-client` 时会遮蔽安装目录自带新版
+  客户端的说明，并把示例命令修正为当前三个官方包名（含
+  `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native`）；示例同时关闭 pnpm 的
+  peer 自动安装，避免解析尚未发布的 `@deepseek-ai/dsh@0.3.0` 稳定版。
+- 宿主服务改为通过 Cordis 的安全可选读取接口访问，避免真实宿主因缺少 `inject` 声明而在兼容性检查或
+  MCP 热重载时抛出 `cannot get property "loader"/"profileContext" without inject`。
+
+### 新增
+
+- `test/dsh-host-contract.test.mjs`：锁定 `0.3.0-rc.2` 无豁免通过、`0.3.0-rc.1` 不被新版本误放行、
+  `0.3.0` 稳定版仍受支持，以及 MCP 超时和 `settings.section` 契约不回归。
+
+### 升级提示
+
+- DSH 0.3.0-rc.2 用户升级到 `0.2.1` 或更高版本；仍在使用 rc.1 的用户继续使用 `0.2.0`。
+- 若升级后 MCP 行被禁用，先在卡片或 `/rea-powerpack/compat` 查看 `issues[]`，把 profile 中
+  旧版官方依赖对齐到 `runtime` 后再热重载；无需版本豁免。
 
 ## 0.2.0 — 适配 DSH 0.3.0-rc.1
 

@@ -123,8 +123,8 @@ async function boot(t, options = {}) {
       },
       async update() {},
     },
-    get() {
-      return undefined;
+    get(name) {
+      return this[name];
     },
     set() {},
   };
