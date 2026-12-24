@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.2 — 适配 DSH 0.3.0-rc.5
+
+这一版在 DSH `0.3.0-rc.5` 上验证通过：宿主、Web 服务、设置插槽与 MCP 客户端相关包的代码契约
+与 `0.3.0-rc.2` 一致，peer 范围保持 `>=0.3.0-rc.2 <0.4.0-0`；设置分区、MCP 行 id、
+`serverName: rea`、15 分钟启动/调用超时与 `mcp__rea__*` 前缀均不变，不需要 `allow-version` 豁免。
+
+### 修复
+
+- `lib/compat.js`：`issues[].remedy` 现在自带 `--config.auto-install-peers=false`。此前生成的命令
+  只有 `--store-dir`，直接复制执行时 pnpm 会尝试自动安装宿主提供的 DSH peer，解析尚未发布的
+  `@deepseek-ai/dsh@0.3.0` 稳定版并报
+  `No matching version found for @deepseek-ai/dsh@>=0.3.0 <0.4.0`。
+- 升级文档：示例改为当前运行时 `0.3.0-rc.5`；命令默认沿用 profile 的 `.npmrc` registry，不再硬编码
+  镜像；`--config.auto-install-peers=false`、`--store-dir` 与精确版本要求保持不变。
+
+### 新增
+
+- `test/dsh-host-contract.test.mjs`：锁定 `0.3.0-rc.5` 无豁免通过，并继续排除 `0.3.0-rc.1` 与 0.4.x。
+- `test/compat.test.mjs`：锁定 remedy 带有 `--config.auto-install-peers=false`。
+
+### 升级提示
+
+- DSH 0.3.0-rc.5 用户升级到 `0.2.2` 或更高版本；仍在 rc.2–rc.4 的用户也可继续使用 `0.2.2`。
+- 若升级后 MCP 行被禁用，先看 `/rea-powerpack/compat`，把 profile 里所有 `@deepseek-ai/dsh-*`
+  依赖对齐到 `runtime` 后再热重载。`0.2.2` 之前由插件生成的 remedy 缺少上述 flag，请以 `0.2.2` 输出
+  或本文档命令为准。
+
 ## 0.2.1 — 适配 DSH 0.3.0-rc.2
 
 这一版把最低运行时从 `0.3.0-rc.1` 对齐到当前安装的 `0.3.0-rc.2`，并补充对应的宿主契约

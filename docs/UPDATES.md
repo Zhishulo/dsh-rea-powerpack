@@ -167,15 +167,16 @@ DSH 运行时升级后，插件写进 profile 的两行（`dsh-rea-powerpack` �
    `@deepseek-ai/dsh-*` 升到与 `runtime` 完全相同的精确版本，**`--store-dir` 必须带**：
 
    ```powershell
-   pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDATA%\pnpm\store\v11" --registry https://registry.npmmirror.com `
-      @deepseek-ai/dsh-mcp-client@0.3.0-rc.2 `
-      @deepseek-ai/dsh-computer-use@0.3.0-rc.2 `
-      @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.3.0-rc.2
+   pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDATA%\pnpm\store\v11" `
+      @deepseek-ai/dsh-mcp-client@0.3.0-rc.5 `
+      @deepseek-ai/dsh-computer-use@0.3.0-rc.5 `
+      @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.3.0-rc.5
    ```
 
     `--config.auto-install-peers=false` 防止 pnpm 尝试安装宿主已提供的 DSH peer；
     漏 `--store-dir` 会报 `ERR_PNPM_UNEXPECTED_STORE`；版本号要精确，不要 `^`/`latest`。
-    上例针对 DSH `0.3.0-rc.2`，实际版本号取 `/compat` 的 `runtime`；只安装 profile 中存在的旧包即可。
+    上例针对 DSH `0.3.0-rc.5`，实际版本号取 `/compat` 的 `runtime`；只安装 profile 中存在的旧包即可。
+    命令不硬编码 registry，默认沿用 profile 的 `.npmrc`；`0.2.2` 起 `issues[].remedy` 与这里的命令一致。
 3. **热恢复并复验**：先试 `curl.exe -s -X POST "http://127.0.0.1:54329/rea-powerpack/reload"`，
    `ok: true` 且 `mode: "hot"` 就不必退出 DSH；返回 `restart-required` 或仍看不到工具时再重启
    （预检在 boot 阶段跑）。之后确认 `/state` 里 `mcp.present: true`、`mcp.disabled: false`、
