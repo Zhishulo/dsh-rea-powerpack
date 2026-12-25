@@ -10,7 +10,7 @@ Ghidra、JADX、WABT、frida 这些引擎得在这台机器上真的能跑。
 [![ci](https://github.com/Zhishulo/dsh-rea-powerpack/actions/workflows/ci.yml/badge.svg)](https://github.com/Zhishulo/dsh-rea-powerpack/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-rea-powerpack.svg)](https://www.npmjs.com/package/dsh-rea-powerpack)
 [![dsh market](https://img.shields.io/badge/dsh%20market-listed-2ea44f.svg)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Zhishulo__dsh-rea-powerpack.yml)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](package.json)
 [![version](https://img.shields.io/badge/version-0.2.2-informational.svg)](CHANGELOG.md)
 
@@ -285,5 +285,5 @@ npm run check:client  # 在 fake module-loader 下加载 lib/client.js 并校验
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。REA 与各分析引擎各自遵循其上游许可；
+MIT + NO CLAUDE License（MITNC-1.0），见 [LICENSE](LICENSE)。REA 与各分析引擎各自遵循其上游许可；
 本插件不重新分发任何引擎二进制。
