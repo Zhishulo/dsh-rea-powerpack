@@ -12,7 +12,7 @@ Ghidra、JADX、WABT、frida 这些引擎得在这台机器上真的能跑。
 [![dsh market](https://img.shields.io/badge/dsh%20market-listed-2ea44f.svg)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Zhishulo__dsh-rea-powerpack.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](package.json)
-[![version](https://img.shields.io/badge/version-0.3.0-informational.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.3.1-informational.svg)](CHANGELOG.md)
 
 仓库：<https://github.com/Zhishulo/dsh-rea-powerpack> · npm：<https://www.npmjs.com/package/dsh-rea-powerpack>（源码、issue 与发行版都在这里）
 
@@ -87,15 +87,16 @@ REA_POWERPACK_HOME=/tmp/rea-empty node dev/verify-mcp.mjs --launcher "<repo>/lib
 DSH 0.3 宿主自身要求 Node **24.22.3+（24.x）或 26.13.1+（26.x）**，请按宿主要求准备运行时。
 
 > **发布状态**：已发布到 npm —— <https://www.npmjs.com/package/dsh-rea-powerpack>
-> （首版 `0.1.3`，当前 `0.3.0`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免，`0.1.8` 对齐宿主的严格豁免校验并适配 REA 6.10 的能力分组，`0.1.9` 修 CI 门禁（无语义变更），`0.2.0` 适配 DSH 0.3.0-rc.1 的设置分区与 MCP 启动超时，`0.2.1` 将最低运行时对齐到 DSH 0.3.0-rc.2，`0.2.2` 适配 DSH 0.3.0-rc.5 并修正升级修复命令，`0.3.0` 支持手动指定引擎路径与编辑 `engineRoot`）。
+> （首版 `0.1.3`，当前 `0.3.1`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免，`0.1.8` 对齐宿主的严格豁免校验并适配 REA 6.10 的能力分组，`0.1.9` 修 CI 门禁（无语义变更），`0.2.0` 适配 DSH 0.3.0-rc.1 的设置分区与 MCP 启动超时，`0.2.1` 将最低运行时对齐到 DSH 0.3.0-rc.2，`0.2.2` 适配 DSH 0.3.0-rc.5 并修正升级修复命令，`0.3.0` 支持手动指定引擎路径与编辑 `engineRoot`，`0.3.1` 同步上游 MITNC-1.0 许可且无运行时代码变更）。
 
-**DSH 0.3.0-rc.2 及更高版本用户请安装 `0.3.0` 或更高版本。** 升级到 DSH 0.3.0-rc.5 后若
+**DSH 0.3.0-rc.2 及更高版本用户请安装 `0.3.1` 或更高版本。** 升级到 DSH 0.3.0-rc.5 后若
 `mcp__rea__*` 消失，通常是 profile 里的官方依赖还钉在旧 rc：按
 [故障排查](docs/TROUBLESHOOTING.md#0-升级-dsh-之后mcp__rea-工具全部消失)把 `@deepseek-ai/dsh-*`
 对齐到当前运行时。`0.2.2` 生成的修复命令已自带 `--config.auto-install-peers=false`。设置卡片仍在
 新版 `settings.section` 分区，MCP 启动/调用超时仍为 15 分钟；无需版本豁免，更新后重启 DSH。
 `0.3.0` 新增手动指定引擎路径（见 [docs/ENGINES.md](docs/ENGINES.md#5-手动指定引擎路径与引擎目录)），
 面向把引擎装在非默认位置（例如 D 盘）的用户。
+`0.3.1` 仅同步上游 MITNC-1.0 许可与元数据，无运行时代码变化；`0.3.0` 已弃用，请使用 `0.3.1`。
 
 ### npm 安装（推荐）
 
