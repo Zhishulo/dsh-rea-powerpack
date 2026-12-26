@@ -1,4 +1,4 @@
-# dsh-rea-powerpack — 架构与实现契约 (v0.1.8)
+# dsh-rea-powerpack — 架构与实现契约 (v0.3.0)
 
 > 这份文档是**实现契约**：三个并行开发者（core / ui / docs+test）按它写代码，不靠口头约定。
 > 任何偏离契约的改动必须先在 PR 里改这份文档。
@@ -42,7 +42,9 @@ rea-powerpack/
 
 - `engines.json` — `{ "version": 1, "root": "<abs>", "updatedAt": ISO, "engines": EngineRecord[] }`
   `EngineRecord = { id, name, tier, version, path, envVar, pathPrepend, sha256, verified, rawVersionOutput, extraEnv?, installedAt, source }`
+  `source: "manual"` 表示用户手动指定（旧版的 `"import"` 视为同义）；手动记录永不托管、卸载逻辑不删除其文件，路径失效时保留记录并报 `broken`/`external_missing`，不回退自动发现。
 - `settings.json` — `{ "updatePolicy": "notify"|"auto-idle"|"manual", "toolTimeoutMs": 900000, "checkIntervalHours": 6, "engineRoot": null|"<abs>", "locale": "auto"|"zh"|"en" }`
+  （`engineRoot` 只影响之后由插件托管安装的引擎；`null` 表示默认 `<powerpackHome>/engines`，不会搬迁已有引擎。）
 - `pin.json` — `{ version, requested, pinnedAt, pinnedFrom: "cli"|"ui"|"update"|"preflight", retained: {from, at}|null, withheldBuilds: string[], latestKnown: string|null, checkedAt: string|null }`
   （与 dsh-rea-agents 的 pin.json 同构，便于迁移：`POST /import-pin` 可读旧文件）
 - `state.json` — `{ lastDoctor: {at, serverVersion, toolCount, availableGroups, totalGroups, topGaps}, lastReload: {at, ok, mode, reason} }`
@@ -62,7 +64,7 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 
 | 方法 | 路径 | 请求 | 响应（成功） |
 |---|---|---|---|
-| GET | `/state` | — | `{ self:{name,version}, profileDir, writable, rea:{installed,pinned,requested,pinnedAt,pinnedFrom,source,latestKnown,checkedAt,retained:{from,at}|null,enginesWarning}`, `engines:[EngineStatus]`, `settings:{updatePolicy,engineRoot}`, `mcp:{rowId,present,disabled}`, `conflict:{kind,detail}|null`, `doctor:{stale,lastAt,toolCount,availableGroups,totalGroups,compatOk}`,
+| GET | `/state` | — | `{ self:{name,version}, profileDir, writable, rea:{installed,pinned,requested,pinnedAt,pinnedFrom,source,latestKnown,checkedAt,retained:{from,at}|null,enginesWarning}`, `engines:[EngineStatus]`, `settings:{updatePolicy,engineRoot,engineRootConfigured}`, `mcp:{rowId,present,disabled}`, `conflict:{kind,detail}|null`, `doctor:{stale,lastAt,toolCount,availableGroups,totalGroups,compatOk}`,
   `compat:{runtime,runtimeSource,ok,issues,exempted,blocking,exemptions:{file,present,count,warnings},checkedAt,rows}`（探测失败也不得让 /state 500）, `host:{platform,node,javaHome,ghidraDir}`, `catalogVersion`, `patch:{…}`, `lastOps:[{at,level,event,detail}]` }` |
 | POST | `/check` | — | `{ latest, checkedAt, policy }` |
 | POST | `/update` | `{version?}` | `{ ok, from, to, preflight:{serverVersion,toolCount}, reload:{ok,mode:'hot'|'restart-required',reason?} }` |
@@ -71,14 +73,15 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 | POST | `/engines/verify` | — | `{ ok, engines:[EngineStatus] }` |
 | POST | `/engines/install` | `{id}` | `{ ok, engine:EngineStatus }` |
 | POST | `/engines/uninstall` | `{id}` | `{ ok, engines }` |
-| POST | `/engines/import` | `{path}` | `{ ok, imported, engines }` |
+| POST | `/engines/import` | `{path, id?}` | `{ ok, engine:EngineStatus }`（`path` 可为引擎根目录或引擎文件；可传 `id` 强制引擎；自动匹配歧义/无法匹配时报错） |
+| POST | `/engines/import/clear` | `{id}` | `{ ok, cleared:boolean, engine:EngineStatus }`（仅删除手动记录并立即重新自动探测；非手动记录返回 `cleared:false` 且不改动） |
 | GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, binarySessionDetail:'complete'|'summary', gaps:[{reason,remedy,count,tools[],surface}], compatOk:boolean, compatExempted:number, compatBlocking:number, compatExemptions:number, compatRewritable:boolean }`（`compatOk` 只告警，不参与 fatal 判定；`compatBlocking` 才是真正被拦下的条数；`compatRewritable=false` 表示宿主拒绝了 `compatibility.json` 的一部分，必须手工修） |
 | GET | `/compat` | — | `{ version, runtime, runtimeSource, ok, issues:[{name,version,requirements,remedy,exempted}], exempted, blocking, exemptions:{file,present,count,warnings}, checkedAt, dependencies, reloadFirst, advice, rows:[{id,name,version,disabled,reason,requirements}] }`（审计自身失败时降级为 `ok:null` + `error.code/message`，不 500） |
 | POST | `/reload` | — | `{ ok, mode, reason?, restoredPatch:boolean }` |
 | POST | `/import-pin` | `{path?}` | `{ ok, pin }` |
 | GET | `/report` | — | `text/markdown; charset=utf-8` 诊断报告（含 `## DSH compatibility` 段；MCP 行被禁用时写明 reason/requirements） |
 
-`EngineStatus = { id, name, tier, status, version, path, envVar, remedy, installable, managed, probeOutput?, docs?, notes? }`（`installable`=本插件能否替用户装，`managed`=装在 powerpackHome 下而非外部）
+`EngineStatus = { id, name, tier, status, version, path, envVar, remedy, installable, managed, manual, probeOutput?, docs?, notes? }`（`installable`=本插件能否替用户装，`manual`=用户手动指定，`managed`=非手动且装在 `engineRoot` 下或由本插件安装）
 `status ∈ ok | missing | broken | unsupported_host | requires_dependency | external_ok | external_missing`
 
 ## 5. 模块导出契约（签名固定）
@@ -138,13 +141,24 @@ export async function detect(home, settings): EngineStatus[]        // 不写盘
 export async function verifyAll(home, settings): EngineStatus[]     // 探测+写回 manifest
 export async function installEngine(home, settings, id, log): EngineStatus
 export async function uninstallEngine(home, id): EngineStatus[]
-export async function composeEnv(home, settings): { env, pathPrepend, missing }
+export async function composeEnv(home, settings): { env, pathPrepend, missing, warnings, root }
+export function expandEnvPath(value): string                 // 展开 ~ / %VAR% / ${VAR}
+export function isManualRecord(record): boolean              // source manual 或旧版 import
+export async function importEngine(home, settings, payload, options): { ok, engine, manifest }   // payload {path, id?}
+export async function clearImportedEngine(home, settings, payload, options): { ok, cleared, engine }   // payload {id}
 ```
+手动指定规则（**测试必须覆盖**）：
+1. `importEngine` 接受绝对路径（先展开 `~`/`%VAR%`/`${VAR}`），目录会自动解析到引擎根（java/ghidra）或引擎目录（wabt 的 `bin`、adb 的目录等），文件按引擎期望校验名称/扩展名；写入 `source:"manual"` 后立即探测，探测失败仍保留记录并报 `broken`。显式传入 `id` 时不匹配其他引擎；不传 `id` 时自动匹配，歧义或无匹配都报错。
+2. `candidatesFor` 对 manual 记录只返回 `record.path`，不追加环境变量/PATH/`engineRoot` 候选；该路径失效时不回退到自动发现。
+3. `verifyAll` 对没有探针的引擎（ghidra、jadx 等）在路径存在时写回 `verified:true` 记录，路径消失时把已有记录置 `verified:false` 但保留记录，使 `composeEnv` 不再导出失效变量。
+4. `clearImportedEngine` 只删除 manual 记录，随后对该 id 跑 `verifyAll({ids:[id]})`；自动发现结果按普通探测写回。
+5. 手动记录的 `managed` 恒为 `false`、`installable` 恒为 `false`；`uninstallEngine` 拒绝手动记录且绝不删除其文件（即使路径位于 `engineRoot` 内）。
 `composeEnv` 规则（**测试必须覆盖**）：
 1. `extraEnv` 先铺（如 `JAVA_HOME`），然后 `envVar`（file → 绝对路径；dir → 目录），都来自 manifest 里 `verified:true` 的记录；
 2. `pathPrepend` 收集所有 `pathPrepend:true` 记录的父目录，顺序 = manifest 顺序，**去重**；
-3. `missing` 列出 catalog 中 tier≤1 但未 verified 的 id（启动器据此只 warn，不阻断）；
-4. 不覆盖用户已显式设置的同名 `REA_*`（用户优先，记录在 `env.REA_POWERPACK_OVERRIDES`）。
+3. 已失效的手动记录不会导出变量（`verified:false`），但 `missing` 会跳过仍有记录路径的引擎，避免把它谎报成“未安装”；
+4. `missing` 列出 catalog 中 tier≤1 但未 verified 且无记录的 id（启动器据此只 warn，不阻断）；
+5. 手动记录是显式选择：即使进程环境里已有同名变量（`REA_*`、`JAVA_HOME`、`GHIDRA_INSTALL_DIR` 等），也以手动路径为准（不写 `REA_POWERPACK_OVERRIDES`）；自动发现的记录不覆盖用户已显式设置的同名环境变量（记录在 `env.REA_POWERPACK_OVERRIDES`）。
 
 ### lib/pin.js
 ```js
@@ -261,6 +275,8 @@ export default { name, inject, apply }
   `exports = { name, NS, inject: ['slots','locale'], apply }`；`dsh.client.inject` 必须列 `@deepseek-ai/dsh-client-ui-settings` 与 `@deepseek-ai/dsh-client-locale`。
   第一行是概览摘要（如「引擎 13/13 · REA 6.10.1 · 60/90 组」），下面是完整面板。
 - 分区顺序：**① 概览行 → ② 引擎矩阵 → ③ REA 版本与更新 → ④ 能力体检 → ⑤ 维护（热重载/导入 pin/导出报告）**。
+- 引擎行：非 unsupported 引擎提供「指定路径」，展开内联输入（预填当前路径，支持绝对路径与 `~`/`%VAR%`/`${VAR}`），保存后走 `POST /engines/import`；手动记录显示「手动指定」徽章与「恢复自动」按钮（`POST /engines/import/clear`），输入错误在行内直接显示。
+- 维护区：展示生效的 `engineRoot` 与「默认/自定义」徽章，提供输入、保存与「恢复默认」；保存走 `POST /settings {engineRoot}`（空值或恢复默认传 `null`），失败保留输入并显示错误；修改只影响之后安装的引擎。
 - 交互必须给出三态：进行中（按钮 disabled + 文案）、成功（具体数字/版本）、失败（`error.code` 翻译 + 可展开 detail）。
 - i18n：client 自带 `DICT = { zh: {...}, en: {...} }`，key 集合必须完全一致（test 会校验）。语言选择：跟随界面 + 下拉 zh/en，存 localStorage `rea-powerpack.locale`。
 - 兼容性横幅：`compat.ok === false` 显示**红色故障**样式，逐条列 `包名@当前版本`、未满足的 requirement、`已被预检禁用` 标记、可复制的 pnpm remedy，并提示先 `POST /reload`（返回 `restart-required` 才重启）。
@@ -278,5 +294,5 @@ export default { name, inject, apply }
 
 ## 9. 版本与发布
 
-- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检：新增 `lib/compat.js`、`GET /compat`、`/state.compat`、`/doctor.compatOk`、`/report` 兼容性段与客户端横幅（宿主预检把 peer 不匹配的 loader 行静默 `disabled`，本插件负责把原因翻译成人话并给 remedy）。`0.1.6` 修复真宿主上的兼容性审计：Cordis 上下文对未注入服务抛错，`runtimeCandidates()` 直接读 `ctx.profileDir` 导致 `/state.compat` 恒 `null`、`/compat` 返回内部错误；改为 `readContext()` 安全取值 + `/compat` 降级快照，并加 Cordis 模拟回归测试。`0.1.7` 适配 DSH 0.2.2-rc.5 的兼容性豁免：新增 `readVersionExemptions()` 读取 profile 的 `compatibility.json`，`auditProfile` 区分 `exempted` 与 `blocking`（`ok` 只在没有未豁免 issue 时为真），`/compat` 与 `/state.compat` 暴露 `exempted`/`blocking`/`exemptions`，`/report` 与 `/doctor` 分开统计，客户端把「已豁免」渲染成琥珀色提示而非故障横幅。`0.1.8` 对齐宿主更严格的豁免解析（`isExactVersion()`：拒绝 `v` 前缀/两段版本/前导零/range/BOM，允许 build metadata）并透传 `rewritable`，advice 给出可直接复制的 `dsh plugin allow-version … --accept-risk`；`lib/pin.js` 安装统一带 `--config.strictDepBuilds=false` 且失败详情不再丢失（`install_failed` 带退出码与 pnpm 输出）；体检改用 `binary_session {detail:'complete'}` 并抽出 `summarizeAvailability()`，REA 6.10.1 实测 263 个工具、60/90 组可用。`0.1.9` 修 CI 门禁（无语义变更）：`/doctor` 测试改为隔离 `DSH_HOME`/`DSH_PROFILE` 并接受「200 + 数字字段」或「502 + 已知错误码」两种形状（此前断言必须 200，而 `/doctor` 会 spawn profile 的 REA，干净 runner 拿到 502，四平台全红），CI 失败时用 `::error::` 注解失败断言。`0.2.0` 迁移 DSH 0.3 的 `settings.section` 客户端插槽并延长 MCP 启动超时；`0.2.1` 声明支持 DSH `0.3.0-rc.2`，修正 Cordis 4.2 下未注入宿主服务的读取方式。`0.2.2` 适配 DSH `0.3.0-rc.5`（宿主包契约无变化，peer 范围仍为 `>=0.3.0-rc.2 <0.4.0-0`），修复 `issues[].remedy` 缺少 `--config.auto-install-peers=false` 的问题并更新升级文档示例。语义化：新增引擎=minor，修复=patch，破坏契约=major。
+- `0.1.0` 首发；`0.1.1` 修复版（launcher junction 入口守卫、loader generator 物化、patch row id 常量、安装脚本依赖丢失）；`0.1.2` 验收工具链入库 + 文档对齐真机（无运行时代码变更）；`0.1.3` `composeEnv` 增加可注入 platform，CI 矩阵覆盖 Windows 目标平台 + Linux 纯逻辑腿。`0.1.4` 文档对齐「已发布到 npm」（README 安装段 npm 优先 + 徽章 + 维护段），无运行时代码变更。`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检：新增 `lib/compat.js`、`GET /compat`、`/state.compat`、`/doctor.compatOk`、`/report` 兼容性段与客户端横幅（宿主预检把 peer 不匹配的 loader 行静默 `disabled`，本插件负责把原因翻译成人话并给 remedy）。`0.1.6` 修复真宿主上的兼容性审计：Cordis 上下文对未注入服务抛错，`runtimeCandidates()` 直接读 `ctx.profileDir` 导致 `/state.compat` 恒 `null`、`/compat` 返回内部错误；改为 `readContext()` 安全取值 + `/compat` 降级快照，并加 Cordis 模拟回归测试。`0.1.7` 适配 DSH 0.2.2-rc.5 的兼容性豁免：新增 `readVersionExemptions()` 读取 profile 的 `compatibility.json`，`auditProfile` 区分 `exempted` 与 `blocking`（`ok` 只在没有未豁免 issue 时为真），`/compat` 与 `/state.compat` 暴露 `exempted`/`blocking`/`exemptions`，`/report` 与 `/doctor` 分开统计，客户端把「已豁免」渲染成琥珀色提示而非故障横幅。`0.1.8` 对齐宿主更严格的豁免解析（`isExactVersion()`：拒绝 `v` 前缀/两段版本/前导零/range/BOM，允许 build metadata）并透传 `rewritable`，advice 给出可直接复制的 `dsh plugin allow-version … --accept-risk`；`lib/pin.js` 安装统一带 `--config.strictDepBuilds=false` 且失败详情不再丢失（`install_failed` 带退出码与 pnpm 输出）；体检改用 `binary_session {detail:'complete'}` 并抽出 `summarizeAvailability()`，REA 6.10.1 实测 263 个工具、60/90 组可用。`0.1.9` 修 CI 门禁（无语义变更）：`/doctor` 测试改为隔离 `DSH_HOME`/`DSH_PROFILE` 并接受「200 + 数字字段」或「502 + 已知错误码」两种形状（此前断言必须 200，而 `/doctor` 会 spawn profile 的 REA，干净 runner 拿到 502，四平台全红），CI 失败时用 `::error::` 注解失败断言。`0.2.0` 迁移 DSH 0.3 的 `settings.section` 客户端插槽并延长 MCP 启动超时；`0.2.1` 声明支持 DSH `0.3.0-rc.2`，修正 Cordis 4.2 下未注入宿主服务的读取方式。`0.2.2` 适配 DSH `0.3.0-rc.5`（宿主包契约无变化，peer 范围仍为 `>=0.3.0-rc.2 <0.4.0-0`），修复 `issues[].remedy` 缺少 `--config.auto-install-peers=false` 的问题并更新升级文档示例。`0.3.0` 解决 issue #1：新增逐引擎手动指定路径（`POST /engines/import`，记录 `source:"manual"`，严格优先、不回退、不托管、不删除文件）、恢复自动（`POST /engines/import/clear`）、维护区编辑 `engineRoot` 与 `/state.settings.engineRootConfigured`，手动记录状态透出 `EngineStatus.manual`；`verifyAll` 修复无探针引擎不落盘导致 `composeEnv` 不导出变量的问题，文件型环境变量不再接受目录。语义化：新增引擎=minor，修复=patch，破坏契约=major。
 - 发布：源码仓库 `github.com/Zhishulo/dsh-rea-powerpack`（public，CI 4 腿全绿，tag `v0.1.3`）。npm：`registry.npmjs.org/dsh-rea-powerpack` 已发布（首版 `0.1.3`，用 granular access token + bypass 2FA）。安装走包名：桌面版 UI 填 `dsh-rea-powerpack`，web/tui `dsh plugin --profile web add dsh-rea-powerpack`（CLI 实际转发 pnpm）。发布后约 90 秒 packument 才可见，期间重发会得到 `409 Cannot publish over previously staged version`，属正常。

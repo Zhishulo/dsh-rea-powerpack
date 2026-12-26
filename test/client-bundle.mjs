@@ -138,6 +138,7 @@ function stateFixture() {
         remedy: null,
         installable: true,
         managed: true,
+        manual: false,
       },
       {
         id: 'ghidra',
@@ -150,9 +151,17 @@ function stateFixture() {
         remedy: null,
         installable: false,
         managed: false,
+        manual: false,
       },
     ],
-    settings: { updatePolicy: 'notify', toolTimeoutMs: 900000, checkIntervalHours: 6, engineRoot: null, locale: 'auto' },
+    settings: {
+      updatePolicy: 'notify',
+      toolTimeoutMs: 900000,
+      checkIntervalHours: 6,
+      engineRoot: null,
+      engineRootConfigured: false,
+      locale: 'auto',
+    },
     mcp: { rowId: 'rea-powerpack-mcp', present: true, disabled: false },
     conflict: null,
     doctor: { stale: false, lastAt: '2026-10-02T00:00:00.000Z', toolCount: 210, availableGroups: 6, totalGroups: 6 },
@@ -160,8 +169,15 @@ function stateFixture() {
   };
 }
 
-/** Run the bundle in this realm against a fake loader and host. */
-function loadBundle() {
+/**
+ * Run the bundle in this realm against a fake loader and host. `options.state`
+ * supplies the /state answer (mutable fixtures let a test host apply writes),
+ * and `options.respond` can answer any request itself; returning undefined
+ * falls through to the default GET /state or {ok:true} behaviour.
+ */
+function loadBundle(options) {
+  const opts = options === undefined ? {} : options;
+  const state = typeof opts.state === 'function' ? opts.state : stateFixture;
   const react = makeReact();
   const specs = [];
   const seat = { spec: null, component: null };
@@ -183,16 +199,39 @@ function loadBundle() {
       setItem: function setItem() {},
     },
   };
-  globalThis.fetch = function fetch(url, init) {
-    fetches.push({ url: url, method: init && init.method ? init.method : 'GET' });
-    const body = url === '/rea-powerpack/state' ? stateFixture() : { ok: true };
+  function answer(status, payload) {
     return Promise.resolve({
-      ok: true,
-      status: 200,
+      ok: status >= 200 && status < 300,
+      status: status,
       text: function text() {
-        return Promise.resolve(JSON.stringify(body));
+        return Promise.resolve(JSON.stringify(payload));
       },
     });
+  }
+  globalThis.fetch = function fetch(url, init) {
+    const method = init && init.method ? init.method : 'GET';
+    let body = null;
+    if (init && typeof init.body === 'string' && init.body !== '') {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        body = init.body;
+      }
+    }
+    const route = url.indexOf('/rea-powerpack/') === 0 ? url.slice('/rea-powerpack/'.length) : url;
+    const request = { url: url, method: method, route: route, body: body };
+    fetches.push(request);
+    if (typeof opts.respond === 'function') {
+      const custom = opts.respond(request, state);
+      if (custom !== undefined) {
+        return answer(
+          custom.status === undefined ? 200 : custom.status,
+          custom.body === undefined ? { ok: true } : custom.body,
+        );
+      }
+    }
+    const payload = route === 'state' && method === 'GET' ? state() : { ok: true };
+    return answer(200, payload);
   };
 
   const source = fs.readFileSync(bundlePath, 'utf8');
@@ -385,4 +424,389 @@ test('client bundle: fetches never escape the plugin prefix', function () {
     origin = null;
   }
   assert.equal(origin, 'http://127.0.0.1:1');
+});
+
+function settle() {
+  return new Promise(function wait(resolve) {
+    let remaining = 8;
+    function tick() {
+      remaining -= 1;
+      if (remaining <= 0) resolve();
+      else setTimeout(tick, 0);
+    }
+    setTimeout(tick, 0);
+  });
+}
+
+function collectNodes(react, node, out, depth) {
+  if (node === null || node === undefined || node === false || node === true) return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectNodes(react, item, out, depth);
+    return;
+  }
+  if (typeof node !== 'object') return;
+  if (typeof node.type === 'function') {
+    if (depth > 60) return;
+    const rendered = react.renderComponent(node.type, node.props).rendered;
+    collectNodes(react, rendered, out, depth + 1);
+    return;
+  }
+  out.push(node);
+  if (node.props && node.props.children !== undefined) {
+    collectNodes(react, node.props.children, out, depth + 1);
+  }
+}
+
+function nodesOf(react, view) {
+  const out = [];
+  collectNodes(react, view, out, 0);
+  return out;
+}
+
+function nodesByTestId(react, view, testId) {
+  return nodesOf(react, view).filter(function match(node) {
+    return node.props && node.props['data-testid'] === testId;
+  });
+}
+
+function oneByTestId(react, view, testId) {
+  const nodes = nodesByTestId(react, view, testId);
+  assert.equal(nodes.length, 1, 'expected exactly one [' + testId + '], got ' + nodes.length);
+  return nodes[0];
+}
+
+async function mountPage(loaded) {
+  const tab = loaded.seat.component({});
+  loaded.react.renderComponent(tab.type, tab.props);
+  await settle();
+  const view = loaded.react.renderComponent(tab.type, tab.props).rendered;
+  return { tab, view };
+}
+
+async function clickTestId(loaded, tab, view, testId) {
+  const node = oneByTestId(loaded.react, view, testId);
+  assert.equal(node.type, 'button', testId + ' is a button');
+  assert.equal(node.props.disabled, false, testId + ' is enabled');
+  assert.equal(typeof node.props.onClick, 'function', testId + ' wires onClick');
+  await node.props.onClick();
+  await settle();
+  return loaded.react.renderComponent(tab.type, tab.props).rendered;
+}
+
+function changeTestId(loaded, tab, view, testId, value) {
+  const node = oneByTestId(loaded.react, view, testId);
+  assert.equal(node.type, 'input', testId + ' is an input');
+  assert.equal(typeof node.props.onChange, 'function', testId + ' wires onChange');
+  node.props.onChange({ target: { value: value } });
+  return loaded.react.renderComponent(tab.type, tab.props).rendered;
+}
+
+function writesTo(loaded, route, method) {
+  return loaded.fetches.filter(function match(call) {
+    return call.route === route && call.method === method;
+  });
+}
+
+test('client bundle: per-engine path editor saves a trimmed path and shows manual state', async function () {
+  const fix = stateFixture();
+  const loaded = loadBundle({
+    state: function state() {
+      return fix;
+    },
+    respond: function respond(request) {
+      if (request.route === 'engines/import' && request.method === 'POST') {
+        const target = fix.engines.filter(function match(engine) {
+          return engine.id === request.body.id;
+        })[0];
+        target.manual = true;
+        target.path = request.body.path;
+        target.status = 'ok';
+        return { body: { ok: true, engine: target } };
+      }
+      return undefined;
+    },
+  });
+  const mounted = await mountPage(loaded);
+  const { tab } = mounted;
+  let view = mounted.view;
+
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-restore-ghidra').length, 0, 'no restore before a manual path');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-edit-jadx').length, 1, 'managed rows can set a path');
+
+  view = await clickTestId(loaded, tab, view, 'engine-path-edit-ghidra');
+  let input = oneByTestId(loaded.react, view, 'engine-path-input');
+  assert.equal(input.props.value, 'C:\\ghidra\\ghidraRun.bat', 'the editor is prefilled with the engine path');
+  let text = textOf(loaded.react, view);
+  assert.ok(text.includes('支持绝对路径'), 'path hint is shown');
+  assert.ok(text.includes('$' + '{VAR}'), 'path hint mentions variable syntax');
+
+  view = changeTestId(loaded, tab, view, 'engine-path-input', '  D:\\tools\\ghidra\\ghidraRun.bat  ');
+  view = await clickTestId(loaded, tab, view, 'engine-path-save');
+
+  const writes = writesTo(loaded, 'engines/import', 'POST');
+  assert.equal(writes.length, 1, 'saving issues one import request');
+  assert.deepEqual(writes[0].body, { id: 'ghidra', path: 'D:\\tools\\ghidra\\ghidraRun.bat' }, 'the path is trimmed in the request');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-input').length, 0, 'the editor closes on success');
+  const badge = oneByTestId(loaded.react, view, 'engine-manual-badge-ghidra');
+  assert.equal(badge.props.children, '手动指定', 'the row shows the manual badge');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-restore-ghidra').length, 1, 'the row offers restore auto');
+  text = textOf(loaded.react, view);
+  assert.ok(text.includes('已指定 Ghidra 路径'), 'success notice names the engine: ' + text);
+  assert.ok(text.includes('D:\\tools\\ghidra\\ghidraRun.bat'), 'success notice shows the resolved path');
+});
+
+test('client bundle: cancelling a path edit discards the draft', async function () {
+  const fix = stateFixture();
+  const loaded = loadBundle({
+    state: function state() {
+      return fix;
+    },
+  });
+  const mounted = await mountPage(loaded);
+  const { tab } = mounted;
+  let view = mounted.view;
+
+  view = await clickTestId(loaded, tab, view, 'engine-path-edit-ghidra');
+  view = changeTestId(loaded, tab, view, 'engine-path-input', 'D:\\draft');
+  view = await clickTestId(loaded, tab, view, 'engine-path-cancel');
+
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-input').length, 0, 'cancel closes the editor');
+  assert.equal(writesTo(loaded, 'engines/import', 'POST').length, 0, 'cancel does not write');
+
+  view = await clickTestId(loaded, tab, view, 'engine-path-edit-ghidra');
+  const input = oneByTestId(loaded.react, view, 'engine-path-input');
+  assert.equal(input.props.value, 'C:\\ghidra\\ghidraRun.bat', 'reopening shows the saved path, not the draft');
+});
+
+test('client bundle: an empty engine path is rejected locally without a request', async function () {
+  const fix = stateFixture();
+  const loaded = loadBundle({
+    state: function state() {
+      return fix;
+    },
+  });
+  const mounted = await mountPage(loaded);
+  const { tab } = mounted;
+  let view = mounted.view;
+
+  view = await clickTestId(loaded, tab, view, 'engine-path-edit-ghidra');
+  view = changeTestId(loaded, tab, view, 'engine-path-input', '   ');
+  view = await clickTestId(loaded, tab, view, 'engine-path-save');
+
+  assert.equal(writesTo(loaded, 'engines/import', 'POST').length, 0, 'empty input never reaches the server');
+  const input = oneByTestId(loaded.react, view, 'engine-path-input');
+  assert.equal(input.props.value, '   ', 'the draft is kept for correction');
+  const text = textOf(loaded.react, view);
+  assert.ok(text.includes('请输入引擎路径。'), 'the local validation error is shown: ' + text);
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-manual-badge-ghidra').length, 0, 'the row is not marked manual');
+});
+
+test('client bundle: a rejected engine path keeps the editor and shows the backend error', async function () {
+  const fix = stateFixture();
+  const loaded = loadBundle({
+    state: function state() {
+      return fix;
+    },
+    respond: function respond(request) {
+      if (request.route === 'engines/import' && request.method === 'POST') {
+        return {
+          status: 400,
+          body: { error: { code: 'bad_request', detail: 'Path does not exist: Z:\\nowhere' } },
+        };
+      }
+      return undefined;
+    },
+  });
+  const mounted = await mountPage(loaded);
+  const { tab } = mounted;
+  let view = mounted.view;
+
+  view = await clickTestId(loaded, tab, view, 'engine-path-edit-ghidra');
+  view = changeTestId(loaded, tab, view, 'engine-path-input', 'Z:\\nowhere');
+  view = await clickTestId(loaded, tab, view, 'engine-path-save');
+
+  assert.equal(writesTo(loaded, 'engines/import', 'POST').length, 1, 'the request was attempted');
+  const input = oneByTestId(loaded.react, view, 'engine-path-input');
+  assert.equal(input.props.value, 'Z:\\nowhere', 'the failed draft stays in the editor');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-manual-badge-ghidra').length, 0, 'failure does not mark the row manual');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-restore-ghidra').length, 0, 'failure offers no restore action');
+  const text = textOf(loaded.react, view);
+  assert.ok(text.includes('请求参数不合法。'), 'the error code is described: ' + text);
+  assert.ok(text.includes('Path does not exist: Z:\\nowhere'), 'the backend detail is shown');
+  const stateReads = writesTo(loaded, 'state', 'GET');
+  assert.ok(stateReads.length >= 2, 'state is reloaded after the failure, got ' + stateReads.length);
+});
+
+test('client bundle: restore auto clears a manual engine path', async function () {
+  const fix = stateFixture();
+  fix.engines[1].manual = true;
+  fix.engines[1].path = 'D:\\custom\\ghidraRun.bat';
+  const loaded = loadBundle({
+    state: function state() {
+      return fix;
+    },
+    respond: function respond(request) {
+      if (request.route === 'engines/import/clear' && request.method === 'POST') {
+        const target = fix.engines.filter(function match(engine) {
+          return engine.id === request.body.id;
+        })[0];
+        target.manual = false;
+        target.path = 'C:\\ghidra\\ghidraRun.bat';
+        return { body: { ok: true, engine: target, cleared: true } };
+      }
+      return undefined;
+    },
+  });
+  const mounted = await mountPage(loaded);
+  const { tab } = mounted;
+  let view = mounted.view;
+
+  const badge = oneByTestId(loaded.react, view, 'engine-manual-badge-ghidra');
+  assert.equal(badge.props.children, '手动指定', 'a manual row carries the badge on load');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-restore-ghidra').length, 1, 'a manual row offers restore');
+
+  view = await clickTestId(loaded, tab, view, 'engine-path-edit-ghidra');
+  assert.equal(oneByTestId(loaded.react, view, 'engine-path-input').props.value, 'D:\\custom\\ghidraRun.bat', 'the draft starts from the manual path');
+  view = await clickTestId(loaded, tab, view, 'engine-path-restore-ghidra');
+
+  const clears = writesTo(loaded, 'engines/import/clear', 'POST');
+  assert.equal(clears.length, 1, 'restore issues one clear request');
+  assert.deepEqual(clears[0].body, { id: 'ghidra' }, 'restore names the engine');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-manual-badge-ghidra').length, 0, 'the manual badge is gone');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-restore-ghidra').length, 0, 'the restore action is gone');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-input').length, 0, 'an open editor closes after restore');
+  const text = textOf(loaded.react, view);
+  assert.ok(text.includes('已恢复 Ghidra 自动检测'), 'restore notice names the engine: ' + text);
+  assert.ok(text.includes('C:\\ghidra\\ghidraRun.bat'), 'restore notice shows the automatic path');
+});
+
+test('client bundle: engine root can be edited, reset, and cleared to the default', async function () {
+  const fix = stateFixture();
+  const defaultRoot = '%LOCALAPPDATA%\\rea-powerpack\\engines';
+  const loaded = loadBundle({
+    state: function state() {
+      return fix;
+    },
+    respond: function respond(request) {
+      if (request.route === 'settings' && request.method === 'POST') {
+        const raw = request.body && request.body.engineRoot;
+        if (raw === null || raw === undefined || raw === '') {
+          fix.settings.engineRoot = null;
+          fix.settings.engineRootConfigured = false;
+        } else {
+          fix.settings.engineRoot = raw;
+          fix.settings.engineRootConfigured = true;
+        }
+        return { body: { ok: true, settings: Object.assign({}, fix.settings) } };
+      }
+      return undefined;
+    },
+  });
+  const mounted = await mountPage(loaded);
+  const { tab } = mounted;
+  let view = mounted.view;
+  const writes = function writes() {
+    return writesTo(loaded, 'settings', 'POST');
+  };
+
+  let badge = oneByTestId(loaded.react, view, 'engine-root-badge');
+  assert.equal(badge.props.children, '默认', 'the effective default is badged as default');
+  let input = oneByTestId(loaded.react, view, 'engine-root-input');
+  assert.equal(input.props.value, defaultRoot, 'the input starts from the effective root');
+  assert.equal(oneByTestId(loaded.react, view, 'engine-root-reset').props.disabled, true, 'restore default is disabled when already default');
+  let text = textOf(loaded.react, view);
+  assert.ok(text.includes('只影响后续安装与托管引擎的位置'), 'the maintenance hint explains the scope: ' + text);
+  assert.ok(text.includes('不会搬迁已有引擎'), 'the maintenance hint rules out migration');
+
+  view = changeTestId(loaded, tab, view, 'engine-root-input', '  D:\\rea-engines  ');
+  view = await clickTestId(loaded, tab, view, 'engine-root-save');
+  assert.equal(writes().length, 1, 'saving the root posts settings');
+  assert.deepEqual(writes()[0].body, { engineRoot: 'D:\\rea-engines' }, 'the root is trimmed in the request');
+  badge = oneByTestId(loaded.react, view, 'engine-root-badge');
+  assert.equal(badge.props.children, '自定义', 'a custom root is badged as custom');
+  assert.equal(oneByTestId(loaded.react, view, 'engine-root-reset').props.disabled, false, 'restore default becomes available');
+  input = oneByTestId(loaded.react, view, 'engine-root-input');
+  assert.equal(input.props.value, 'D:\\rea-engines', 'the input shows the effective custom root');
+  assert.ok(textOf(loaded.react, view).includes('引擎根目录已保存：D:\\rea-engines'), 'save notice reports the effective root');
+
+  view = await clickTestId(loaded, tab, view, 'engine-root-reset');
+  assert.equal(writes().length, 2, 'restore default posts settings');
+  assert.deepEqual(writes()[1].body, { engineRoot: null }, 'restore default clears the override');
+  badge = oneByTestId(loaded.react, view, 'engine-root-badge');
+  assert.equal(badge.props.children, '默认', 'the root returns to default');
+  assert.equal(oneByTestId(loaded.react, view, 'engine-root-reset').props.disabled, true, 'restore default is disabled again');
+  input = oneByTestId(loaded.react, view, 'engine-root-input');
+  assert.equal(input.props.value, defaultRoot, 'the input returns to the effective default');
+  assert.ok(textOf(loaded.react, view).includes('引擎根目录已恢复默认：' + defaultRoot), 'restore notice reports the effective default');
+
+  view = changeTestId(loaded, tab, view, 'engine-root-input', 'D:\\rea-engines');
+  view = await clickTestId(loaded, tab, view, 'engine-root-save');
+  assert.deepEqual(writes()[2].body, { engineRoot: 'D:\\rea-engines' }, 'a custom root can be saved again');
+  view = changeTestId(loaded, tab, view, 'engine-root-input', '   ');
+  view = await clickTestId(loaded, tab, view, 'engine-root-save');
+  assert.equal(writes().length, 4, 'saving an empty root posts settings');
+  assert.deepEqual(writes()[3].body, { engineRoot: null }, 'an empty save clears the override');
+  badge = oneByTestId(loaded.react, view, 'engine-root-badge');
+  assert.equal(badge.props.children, '默认', 'an empty save restores the default badge');
+  input = oneByTestId(loaded.react, view, 'engine-root-input');
+  assert.equal(input.props.value, defaultRoot, 'an empty save returns the input to the default');
+  assert.ok(textOf(loaded.react, view).includes('引擎根目录已恢复默认：' + defaultRoot), 'empty save reports the restored default');
+});
+
+test('client bundle: legacy snapshots and unsupported engines render without the new fields', async function () {
+  const fix = stateFixture();
+  delete fix.settings.engineRootConfigured;
+  for (const engine of fix.engines) delete engine.manual;
+  fix.engines.push({
+    id: 'frida',
+    name: 'Frida',
+    tier: 2,
+    status: 'unsupported_host',
+    version: '16.0',
+    path: null,
+    envVar: null,
+    remedy: null,
+    installable: false,
+    managed: false,
+  });
+  const loaded = loadBundle({
+    state: function state() {
+      return fix;
+    },
+  });
+  const mounted = await mountPage(loaded);
+  let view = mounted.view;
+
+  const badge = oneByTestId(loaded.react, view, 'engine-root-badge');
+  assert.equal(badge.props.children, '默认', 'a missing engineRootConfigured flag falls back to default');
+  assert.equal(oneByTestId(loaded.react, view, 'engine-root-reset').props.disabled, true, 'restore default stays disabled');
+  const input = oneByTestId(loaded.react, view, 'engine-root-input');
+  assert.equal(input.props.value, '%LOCALAPPDATA%\\rea-powerpack\\engines', 'the input shows the effective default root');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-manual-badge-ghidra').length, 0, 'a missing manual flag means auto');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-restore-ghidra').length, 0, 'a missing manual flag offers no restore');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-edit-ghidra').length, 1, 'external rows can still set a path');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-edit-jadx').length, 1, 'managed rows can still set a path');
+  assert.equal(nodesByTestId(loaded.react, view, 'engine-path-edit-frida').length, 0, 'unsupported rows cannot set a path');
+  assert.ok(textOf(loaded.react, view).includes('Frida'), 'the unsupported row still renders');
+});
+
+test('client bundle: new controls stay on the supported hook and test-id set', function () {
+  const source = fs.readFileSync(bundlePath, 'utf8');
+  assert.ok(!/\buseMemo\b/.test(source), 'the bundle does not call useMemo');
+  assert.ok(!/\buseRef\b/.test(source), 'the bundle does not call useRef');
+  assert.ok(!/\buseReducer\b/.test(source), 'the bundle does not call useReducer');
+  for (const marker of [
+    'engine-path-input',
+    'engine-path-save',
+    'engine-path-cancel',
+    'engine-path-edit-',
+    'engine-path-restore-',
+    'engine-manual-badge-',
+    'engine-root-badge',
+    'engine-root-input',
+    'engine-root-save',
+    'engine-root-reset',
+  ]) {
+    assert.ok(source.includes(marker), 'the bundle exposes data-testid marker ' + marker);
+  }
 });

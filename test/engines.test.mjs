@@ -3,18 +3,27 @@
 // started.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
   DEFAULT_SETTINGS,
+  clearImportedEngine,
   composeEnv,
+  detect,
   engineRoot,
+  engineStatus,
+  importEngine,
+  installEngine,
   isWritable,
   powerpackHome,
   readManifest,
   readSettings,
   readState,
+  settingsPath,
+  uninstallEngine,
+  verifyAll,
   writeManifest,
   writeSettings,
   writeState,
@@ -290,6 +299,43 @@ test('composeEnv: a user-set env var wins and is reported instead of overwritten
   }
 });
 
+test('composeEnv: a manual path overrides user-set environment variables', async function () {
+  const home = await tempHome();
+  const jdk = path.join(home, 'manual-jdk');
+  const jar = path.join(home, 'manual-jadx.jar');
+  const adbExe = path.join(home, 'manual-adb.exe');
+  for (const file of [jar, adbExe]) await fs.writeFile(file, 'x', 'utf8');
+  await fs.mkdir(jdk, { recursive: true });
+  await writeManifest(home, {
+    engines: [
+      record({ id: 'java', envVar: 'JAVA_HOME', path: jdk, verified: true, source: 'manual' }),
+      record({ id: 'jadx', envVar: 'REA_JADX_MCP_JAR', path: jar, verified: true, source: 'manual' }),
+      record({ id: 'adb', envVar: 'REA_ADB_PATH', path: adbExe, verified: true, source: 'manual' }),
+    ],
+  });
+  const previous = {
+    JAVA_HOME: process.env.JAVA_HOME,
+    REA_JADX_MCP_JAR: process.env.REA_JADX_MCP_JAR,
+    REA_ADB_PATH: process.env.REA_ADB_PATH,
+  };
+  process.env.JAVA_HOME = path.join(home, 'user-jdk');
+  process.env.REA_JADX_MCP_JAR = path.join(home, 'user-jadx.jar');
+  process.env.REA_ADB_PATH = path.join(home, 'user-adb.exe');
+  try {
+    const composed = await composeEnv(home, {}, 'win32');
+    assert.equal(composed.env.JAVA_HOME, jdk, 'a manual directory path wins over JAVA_HOME');
+    assert.equal(composed.env.REA_JADX_MCP_JAR, jar, 'a manual file path wins over REA_*');
+    assert.equal(composed.env.REA_ADB_PATH, adbExe);
+    assert.equal(composed.env.REA_POWERPACK_OVERRIDES, undefined, 'nothing was kept from the user');
+    assert.equal(process.env.JAVA_HOME, path.join(home, 'user-jdk'), 'the process environment is untouched');
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('composeEnv: extraEnv is honoured before verified env vars and never shadows the user', async function () {
   const home = await tempHome();
   process.env.REA_GHIDRA_DIR = 'C:\\user-ghidra';
@@ -317,4 +363,644 @@ test('composeEnv: a verified record without a path warns instead of guessing', a
   assert.equal(composed.env.REA_WABT_BIN_DIRECTORY, undefined);
   assert.equal(composed.warnings.length, 1);
   assert.match(composed.warnings[0], /wabt/);
+});
+// ------------------------------------------------- manual engine paths --
+
+const CLEAN_ENV_KEYS = [
+  'PATH',
+  'JAVA_HOME',
+  'GHIDRA_INSTALL_DIR',
+  'GHIDRA_DIR',
+  'REA_GHIDRA_DIR',
+  'REA_ADB_PATH',
+  'REA_JADX_MCP_JAR',
+  'REA_WABT_BIN_DIRECTORY',
+  'REA_APKTOOL_COMMAND',
+  'LOCALAPPDATA',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'REA_POWERPACK_HOME',
+];
+
+/** Run fn with every engine-discovery environment variable cleared. */
+async function withCleanEnv(fn) {
+  const previous = new Map(CLEAN_ENV_KEYS.map((key) => [key, process.env[key]]));
+  for (const key of CLEAN_ENV_KEYS) delete process.env[key];
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+async function withHome(fn) {
+  const home = await tempHome();
+  try {
+    return await fn(home);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+}
+
+async function touch(filePath, content = '') {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, content);
+  return filePath;
+}
+
+/** A fake java installation so jadx never flips to requires_dependency. */
+async function fakeJava(home) {
+  const jdk = path.join(home, 'jdk');
+  await touch(path.join(jdk, 'bin', 'javac.exe'), 'MZ');
+  process.env.JAVA_HOME = jdk;
+  return jdk;
+}
+
+const adbPass = async function adbPass() {
+  return { stdout: 'Android Debug Bridge version 1.0.41\n', stderr: '' };
+};
+
+const adbFail = async function adbFail() {
+  throw new Error('adb probe exploded');
+};
+
+test('settings: engineRoot accepts absolute paths and env expansion, rejects relative and empty values', async function () {
+  await withHome(async function (home) {
+    const custom = path.join(home, 'custom-engines');
+    const initial = await readSettings(home);
+    assert.equal(initial.engineRoot, null, 'the default is the automatic root');
+    assert.equal(engineRoot(home, initial), path.join(home, 'engines'));
+
+    const written = await writeSettings(home, { engineRoot: custom });
+    assert.equal(written.engineRoot, custom);
+    assert.equal((await readSettings(home)).engineRoot, custom);
+    assert.equal(engineRoot(home, await readSettings(home)), custom);
+    assert.equal(existsSync(custom), false, 'configuring a root does not create it');
+
+    process.env.RPP_TEST_ROOT = path.join(home, 'from-env');
+    try {
+      const expanded = await writeSettings(home, { engineRoot: '%RPP_TEST_ROOT%' });
+      assert.equal(expanded.engineRoot, path.join(home, 'from-env'));
+    } finally {
+      delete process.env.RPP_TEST_ROOT;
+    }
+
+    await assert.rejects(
+      () => writeSettings(home, { engineRoot: 'relative/engines' }),
+      (error) => error.code === 'bad_request' && /absolute/.test(error.message),
+    );
+    await assert.rejects(
+      () => writeSettings(home, { engineRoot: '   ' }),
+      (error) => error.code === 'bad_request' && /absolute/.test(error.message),
+    );
+    assert.equal(
+      (await readSettings(home)).engineRoot,
+      path.join(home, 'from-env'),
+      'a rejected patch leaves the previous root in place',
+    );
+
+    await writeSettings(home, { engineRoot: null });
+    assert.equal((await readSettings(home)).engineRoot, null);
+    assert.equal(engineRoot(home, await readSettings(home)), path.join(home, 'engines'));
+
+    // A hand-edited relative value is ignored rather than resolved against cwd.
+    await fs.writeFile(settingsPath(home), JSON.stringify({ engineRoot: 'relative/engines' }) + '\n');
+    const handEdited = await readSettings(home);
+    assert.equal(handEdited.engineRoot, null);
+    assert.equal(engineRoot(home, handEdited), path.join(home, 'engines'));
+  });
+});
+
+test('detect: a manual record is authoritative, never managed and never auto-installable', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      const jdk = await fakeJava(home);
+      const root = path.join(home, 'engines');
+
+      // Non-manual comparison: an absent installable engine is installable.
+      const empty = await detect(home, {}, 'win32', { root, engines: [] });
+      const emptyAdb = engineStatus(empty.statuses.find((entry) => entry.spec.id === 'adb'));
+      assert.equal(emptyAdb.status, 'missing');
+      assert.equal(emptyAdb.manual, false);
+      assert.equal(emptyAdb.installable, true);
+      assert.equal(emptyAdb.managed, false);
+      const emptyJadx = engineStatus(empty.statuses.find((entry) => entry.spec.id === 'jadx'));
+      assert.equal(emptyJadx.status, 'missing', 'java is present through JAVA_HOME');
+      assert.equal(emptyJadx.manual, false);
+      assert.equal(emptyJadx.installable, true);
+
+      const manualGhidra = path.join(root, 'ghidra');
+      await touch(path.join(manualGhidra, 'support', 'analyzeHeadless.bat'), '@echo off');
+      const envGhidra = path.join(home, 'env-ghidra');
+      await touch(path.join(envGhidra, 'support', 'analyzeHeadless.bat'), '@echo off');
+      process.env.GHIDRA_INSTALL_DIR = envGhidra;
+      const adbExe = await touch(path.join(root, 'platform-tools', 'adb.exe'), 'MZ');
+      const managedJadx = await touch(path.join(root, 'jadx', 'jadx-headless-mcp-0.7.1-all.jar'), 'PK');
+
+      const manualManifest = {
+        root,
+        engines: [
+          record({ id: 'ghidra', name: 'Ghidra', tier: 2, path: manualGhidra, envVar: 'GHIDRA_INSTALL_DIR', verified: true, source: 'manual' }),
+          record({ id: 'adb', name: 'Android Platform Tools (adb)', tier: 1, path: adbExe, envVar: 'REA_ADB_PATH', verified: true, source: 'manual' }),
+          record({ id: 'jadx', name: 'JADX headless MCP', tier: 2, path: managedJadx, envVar: 'REA_JADX_MCP_JAR', verified: false, source: 'manual' }),
+        ],
+      };
+      const manual = await detect(home, {}, 'win32', manualManifest);
+      const row = (id) => engineStatus(manual.statuses.find((entry) => entry.spec.id === id));
+
+      const gh = row('ghidra');
+      assert.equal(gh.manual, true);
+      assert.equal(gh.status, 'external_ok');
+      assert.equal(gh.path, manualGhidra, 'the manual path wins over GHIDRA_INSTALL_DIR');
+      assert.equal(gh.managed, false);
+      assert.equal(gh.installable, false);
+
+      const adb = row('adb');
+      assert.equal(adb.manual, true);
+      assert.equal(adb.status, 'ok');
+      assert.equal(adb.path, adbExe);
+      assert.equal(adb.managed, false, 'a manual path under the engine root is still not managed');
+      assert.equal(adb.installable, false);
+
+      const jadx = row('jadx');
+      assert.equal(jadx.manual, true);
+      assert.equal(jadx.status, 'broken', 'a manual record whose probe failed reports broken while it still exists');
+      assert.equal(jadx.path, managedJadx);
+      assert.equal(jadx.managed, false);
+      assert.equal(jadx.installable, false);
+      assert.equal(jadx.path, managedJadx);
+
+      // A stale manual path never falls back to env vars or the managed root.
+      process.env.REA_JADX_MCP_JAR = managedJadx;
+      const staleManifest = {
+        root,
+        engines: [
+          record({ id: 'ghidra', name: 'Ghidra', tier: 2, path: path.join(home, 'gone-ghidra'), envVar: 'GHIDRA_INSTALL_DIR', verified: true, source: 'manual' }),
+          record({ id: 'jadx', name: 'JADX headless MCP', tier: 2, path: path.join(home, 'gone-jadx.jar'), envVar: 'REA_JADX_MCP_JAR', verified: true, source: 'manual' }),
+        ],
+      };
+      const stale = await detect(home, {}, 'win32', staleManifest);
+      const staleGh = engineStatus(stale.statuses.find((entry) => entry.spec.id === 'ghidra'));
+      assert.equal(staleGh.path, null, 'a stale manual path never falls back to GHIDRA_INSTALL_DIR or the managed root');
+      assert.equal(staleGh.status, 'external_missing');
+      assert.equal(staleGh.manual, true);
+      assert.equal(staleGh.installable, false);
+      const staleJadx = engineStatus(stale.statuses.find((entry) => entry.spec.id === 'jadx'));
+      assert.equal(staleJadx.path, null, 'a stale manual path never falls back to REA_JADX_MCP_JAR');
+      assert.equal(staleJadx.status, 'broken');
+      assert.equal(staleJadx.manual, true);
+      assert.equal(staleJadx.installable, false);
+      assert.equal(staleJadx.managed, false);
+
+      // With no manual record the same managed files are reported as managed.
+      delete process.env.GHIDRA_INSTALL_DIR;
+      delete process.env.REA_JADX_MCP_JAR;
+      delete process.env.JAVA_HOME;
+      void jdk;
+      const auto = await detect(home, {}, 'win32', { root, engines: [] });
+      const autoAdb = engineStatus(auto.statuses.find((entry) => entry.spec.id === 'adb'));
+      assert.equal(autoAdb.status, 'ok');
+      assert.equal(autoAdb.manual, false);
+      assert.equal(autoAdb.managed, true);
+      assert.equal(autoAdb.installable, false);
+      const autoJadx = engineStatus(auto.statuses.find((entry) => entry.spec.id === 'jadx'));
+      assert.equal(autoJadx.status, 'ok');
+      assert.equal(autoJadx.manual, false);
+      assert.equal(autoJadx.managed, true);
+    });
+  });
+});
+
+test('verifyAll: probe-less engines persist verified records and composeEnv exports them', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      const root = path.join(home, 'engines');
+      const ghidraDir = path.join(home, 'ghidra-install');
+      await touch(path.join(ghidraDir, 'support', 'analyzeHeadless.bat'), '@echo off');
+      const jar = await touch(path.join(root, 'jadx', 'jadx-headless-mcp-0.7.1-all.jar'), 'PK');
+      process.env.GHIDRA_INSTALL_DIR = ghidraDir;
+
+      const verified = await verifyAll(home, {}, { platform: 'win32' });
+      assert.equal(verified.ok, true);
+      assert.equal(verified.root, root);
+      const manifest = await readManifest(home);
+      assert.equal(manifest.root, root);
+      const ghidraRec = manifest.engines.find((item) => item.id === 'ghidra');
+      const jadxRec = manifest.engines.find((item) => item.id === 'jadx');
+      assert.equal(ghidraRec.source, 'detected');
+      assert.equal(ghidraRec.verified, true);
+      assert.equal(ghidraRec.path, ghidraDir);
+      assert.equal(jadxRec.source, 'detected');
+      assert.equal(jadxRec.verified, true);
+      assert.equal(jadxRec.path, jar);
+      const results = new Map(verified.results.map((item) => [item.id, item]));
+      assert.equal(results.get('ghidra').verified, true);
+      assert.equal(results.get('ghidra').path, ghidraDir);
+      assert.equal(results.get('jadx').verified, true);
+      assert.equal(results.get('jadx').path, jar);
+
+      delete process.env.GHIDRA_INSTALL_DIR;
+      const composed = await composeEnv(home, {}, 'win32');
+      assert.equal(composed.env.GHIDRA_INSTALL_DIR, ghidraDir);
+      assert.equal(composed.env.REA_JADX_MCP_JAR, jar);
+
+      // Removing the jar unverifies only jadx; ghidra is left exported.
+      await fs.rm(jar);
+      const partial = await verifyAll(home, {}, { platform: 'win32', ids: ['jadx'] });
+      const partialResults = new Map(partial.results.map((item) => [item.id, item]));
+      assert.equal(partialResults.get('jadx').verified, false);
+      assert.equal(partialResults.get('jadx').path, null);
+      assert.equal(partialResults.get('ghidra').skipped, true);
+      const after = await readManifest(home);
+      assert.equal(after.engines.find((item) => item.id === 'jadx').verified, false);
+      assert.equal(after.engines.find((item) => item.id === 'ghidra').verified, true);
+      const composedAfter = await composeEnv(home, {}, 'win32');
+      assert.equal(composedAfter.env.REA_JADX_MCP_JAR, undefined);
+      assert.equal(composedAfter.env.GHIDRA_INSTALL_DIR, ghidraDir);
+    });
+  });
+});
+
+test('importEngine: JADX imports are validated, recorded as manual and resolved from files, folders or auto-detection', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      await fakeJava(home);
+      const jar = await touch(path.join(home, 'tools', 'jadx-headless-mcp-0.7.1-all.jar'), 'PK');
+
+      const explicit = await importEngine(home, {}, { path: jar });
+      assert.equal(explicit.ok, true);
+      assert.equal(explicit.engine.id, 'jadx');
+      assert.equal(explicit.engine.status, 'ok');
+      assert.equal(explicit.engine.manual, true);
+      assert.equal(explicit.engine.managed, false);
+      assert.equal(explicit.engine.installable, false);
+      assert.equal(explicit.engine.path, jar);
+      assert.equal(explicit.engine.envVar, 'REA_JADX_MCP_JAR');
+      let stored = (await readManifest(home)).engines.find((item) => item.id === 'jadx');
+      assert.equal(stored.source, 'manual');
+      assert.equal(stored.verified, true);
+      assert.equal(stored.path, jar);
+
+      const explicitId = await importEngine(home, {}, { path: jar, id: 'jadx' });
+      assert.equal(explicitId.engine.path, jar);
+      const folder = path.join(home, 'jadx-folder');
+      await touch(path.join(folder, 'README.md'), '# jadx');
+      const nestedJar = await touch(path.join(folder, 'lib', 'jadx-headless-mcp-0.7.1-all.jar'), 'PK');
+      const fromFolder = await importEngine(home, {}, { path: folder });
+      assert.equal(fromFolder.engine.id, 'jadx');
+      assert.equal(fromFolder.engine.path, nestedJar, 'a folder resolves to the jar inside it');
+
+      // A relative path, a missing path and an unknown id are rejected.
+      await assert.rejects(
+        () => importEngine(home, {}, { path: 'tools/jadx.jar' }),
+        (error) => error.code === 'bad_request' && /absolute/.test(error.message),
+      );
+      await assert.rejects(
+        () => importEngine(home, {}, { path: path.join(home, 'nope.jar') }),
+        (error) => error.code === 'no_engine' && /does not exist/i.test(error.message),
+      );
+      await assert.rejects(
+        () => importEngine(home, {}, { path: jar, id: 'no-such-engine' }),
+        (error) => error.code === 'unknown_engine',
+      );
+      await assert.rejects(
+        () => importEngine(home, {}, { path: '' }),
+        (error) => error.code === 'bad_request',
+      );
+
+      // Anything that is not a .jar named after jadx is refused instead of
+      // being registered as a verified jar path, even with an explicit id.
+      const wrongNotes = await touch(path.join(home, 'wrong', 'notes.txt'), 'hello');
+      const wrongRandomJar = await touch(path.join(home, 'wrong', 'random.jar'), 'PK');
+      const wrongExe = await touch(path.join(home, 'wrong', 'jadx.exe'), 'MZ');
+      const wrongText = await touch(path.join(home, 'wrong', 'jadx-headless.jar.txt'), 'PK');
+      for (const badPath of [wrongNotes, wrongRandomJar, wrongExe, wrongText]) {
+        await assert.rejects(
+          () => importEngine(home, {}, { path: badPath, id: 'jadx' }),
+          (error) => error.code === 'bad_request' && /expects a \.jar file whose name contains "jadx"/.test(error.message),
+          'rejects ' + path.basename(badPath),
+        );
+      }
+      const wrongDir = path.join(home, 'not-jadx');
+      await touch(path.join(wrongDir, 'README.md'), '# nothing here');
+      await assert.rejects(
+        () => importEngine(home, {}, { path: wrongDir, id: 'jadx' }),
+        (error) => error.code === 'bad_request' && /Could not find JADX headless MCP/.test(error.message),
+      );
+      await assert.rejects(
+        () => importEngine(home, {}, { path: wrongDir }),
+        (error) => error.code === 'no_engine' && /No catalog engine matches/.test(error.message),
+      );
+
+      stored = (await readManifest(home)).engines.find((item) => item.id === 'jadx');
+      assert.equal(stored.path, nestedJar, 'rejected imports leave the manifest untouched');
+      assert.equal(stored.verified, true);
+    });
+  });
+});
+
+test('importEngine: directory engines resolve root, marker child and parent folders; ambiguity and mismatches are rejected', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      await fakeJava(home);
+      const ghidraRoot = path.join(home, 'ghidra_11.0_PUBLIC');
+      const bat = await touch(path.join(ghidraRoot, 'support', 'analyzeHeadless.bat'), '@echo off');
+
+      // 1. the engine root folder itself
+      const direct = await importEngine(home, {}, { path: ghidraRoot, id: 'ghidra' });
+      assert.equal(direct.engine.id, 'ghidra');
+      assert.equal(direct.engine.path, ghidraRoot);
+      assert.equal(direct.engine.status, 'external_ok');
+      assert.equal(direct.engine.manual, true);
+      assert.equal(direct.engine.managed, false);
+      assert.equal(direct.engine.installable, false);
+      assert.equal(direct.engine.envVar, 'GHIDRA_INSTALL_DIR');
+      let stored = (await readManifest(home)).engines.find((item) => item.id === 'ghidra');
+      assert.equal(stored.source, 'manual');
+      assert.equal(stored.verified, true);
+      assert.equal(stored.path, ghidraRoot);
+
+      // 2. a file inside the installation walks up to its root
+      const fromBat = await importEngine(home, {}, { path: bat });
+      assert.equal(fromBat.engine.id, 'ghidra');
+      assert.equal(fromBat.engine.path, ghidraRoot);
+
+      // 3. a parent folder that contains exactly one installation resolves to it
+      const parent = path.join(home, 'toolchains');
+      const nestedRoot = path.join(parent, 'ghidra_11.0_PUBLIC');
+      await touch(path.join(nestedRoot, 'support', 'analyzeHeadless.bat'), '@echo off');
+      const fromParent = await importEngine(home, {}, { path: parent });
+      assert.equal(fromParent.engine.id, 'ghidra');
+      assert.equal(fromParent.engine.path, nestedRoot);
+
+      // A parent hosting two installations is ambiguous.
+      const ambiguous = path.join(home, 'two-ghidras');
+      await touch(path.join(ambiguous, 'one', 'support', 'analyzeHeadless.bat'), '@echo off');
+      await touch(path.join(ambiguous, 'two', 'support', 'analyzeHeadless.bat'), '@echo off');
+      await assert.rejects(
+        () => importEngine(home, {}, { path: ambiguous, id: 'ghidra' }),
+        (error) => error.code === 'bad_request' && /more than one Ghidra/i.test(error.message),
+        'two installations under one parent are ambiguous',
+      );
+
+      // Asking for a different directory engine does not reinterpret a ghidra folder.
+      await assert.rejects(
+        () => importEngine(home, {}, { path: ghidraRoot, id: 'java' }),
+        (error) => error.code === 'bad_request' && /Could not find a Java \(JDK\)/.test(error.message),
+      );
+
+      // An empty directory matches nothing when auto-detecting.
+      const emptyDir = path.join(home, 'empty-dir');
+      await fs.mkdir(emptyDir, { recursive: true });
+      await assert.rejects(
+        () => importEngine(home, {}, { path: emptyDir }),
+        (error) => error.code === 'no_engine',
+      );
+      stored = (await readManifest(home)).engines.find((item) => item.id === 'ghidra');
+      assert.equal(stored.path, nestedRoot, 'rejected imports leave the previous record intact');
+    });
+  });
+});
+
+test('clearImportedEngine: manual paths are dropped; clear restores automatic detection or reports no change', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      await fakeJava(home);
+
+      // A manual JADX jar with no managed or env installation: clear drops the
+      // record entirely, so the jar is not exported and no manual flag remains.
+      const jar = await touch(path.join(home, 'tools', 'jadx-headless-mcp-0.7.1-all.jar'), 'PK');
+      await importEngine(home, {}, { path: jar });
+      const before = await composeEnv(home, {}, 'win32');
+      assert.equal(before.env.REA_JADX_MCP_JAR, jar);
+      const clearedJadx = await clearImportedEngine(home, {}, { id: 'jadx' });
+      assert.equal(clearedJadx.ok, true);
+      assert.equal(clearedJadx.cleared, true);
+      assert.equal(clearedJadx.engine.manual, false);
+      assert.equal(clearedJadx.engine.path, null);
+      assert.equal(['missing', 'requires_dependency'].includes(clearedJadx.engine.status), true);
+      let manifest = await readManifest(home);
+      assert.equal(manifest.engines.some((item) => item.id === 'jadx'), false, 'the manual record is removed');
+      assert.equal((await composeEnv(home, {}, 'win32')).env.REA_JADX_MCP_JAR, undefined);
+
+      // A manual ghidra folder becomes an ordinary detected record when
+      // GHIDRA_INSTALL_DIR points at it; without the env var it is not exported.
+      const ghidraDir = path.join(home, 'ghidra_11.0_PUBLIC');
+      await touch(path.join(ghidraDir, 'support', 'analyzeHeadless.bat'), '@echo off');
+      await importEngine(home, {}, { path: ghidraDir });
+      process.env.GHIDRA_INSTALL_DIR = ghidraDir;
+      const clearedGhidra = await clearImportedEngine(home, {}, { id: 'ghidra' });
+      assert.equal(clearedGhidra.cleared, true);
+      assert.equal(clearedGhidra.engine.manual, false);
+      assert.equal(clearedGhidra.engine.status, 'external_ok');
+      assert.equal(clearedGhidra.engine.path, ghidraDir);
+      manifest = await readManifest(home);
+      const ghidraRecord = manifest.engines.find((item) => item.id === 'ghidra');
+      assert.equal(ghidraRecord.source, 'detected');
+      assert.equal(ghidraRecord.verified, true);
+      assert.equal(ghidraRecord.path, ghidraDir);
+
+      delete process.env.GHIDRA_INSTALL_DIR;
+      const afterGhidra = await composeEnv(home, {}, 'win32');
+      assert.equal(afterGhidra.env.GHIDRA_INSTALL_DIR, ghidraDir, 'the detected ghidra installation is still exported');
+
+      // Clearing again is a no-op and leaves the detected record alone.
+      const second = await clearImportedEngine(home, {}, { id: 'ghidra' });
+      assert.equal(second.cleared, false);
+      assert.equal(second.engine.manual, false);
+      assert.equal(second.engine.path, ghidraDir);
+      const unchanged = (await readManifest(home)).engines.find((item) => item.id === 'ghidra');
+      assert.equal(unchanged.source, 'detected');
+      assert.equal(unchanged.path, ghidraDir);
+    });
+  });
+});
+
+test('importEngine: probe engines record the probe version; a failed probe stays manual and is never exported', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      const root = path.join(home, 'engines');
+      const adbDir = path.join(root, 'platform-tools');
+      const adbExe = await touch(path.join(adbDir, 'adb.exe'), 'MZ');
+      const calls = [];
+      const exec = async function (command, args) {
+        calls.push({ command, args });
+        return adbPass(command, args);
+      };
+      const imported = await importEngine(home, {}, { path: adbDir }, { exec });
+      assert.equal(imported.ok, true);
+      assert.equal(imported.engine.id, 'adb');
+      assert.equal(imported.engine.status, 'ok');
+      assert.equal(imported.engine.version, '1.0.41');
+      assert.equal(imported.engine.path, adbExe, 'a platform-tools folder resolves to adb.exe');
+      assert.equal(imported.engine.manual, true);
+      assert.equal(imported.engine.managed, false);
+      assert.equal(imported.engine.installable, false);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].command, adbExe);
+      assert.deepEqual(calls[0].args, ['version']);
+      let stored = (await readManifest(home)).engines.find((item) => item.id === 'adb');
+      assert.equal(stored.source, 'manual');
+      assert.equal(stored.verified, true);
+      assert.equal(stored.version, '1.0.41');
+      assert.equal((await composeEnv(home, {}, 'win32')).env.REA_ADB_PATH, adbExe);
+
+      // A manual path that exists but fails its probe is recorded as broken,
+      // not installable and not exported.
+      const badDir = path.join(home, 'bad-adb');
+      const badExe = await touch(path.join(badDir, 'adb.exe'), 'MZ');
+      const broken = await importEngine(home, {}, { path: badDir }, { exec: adbFail });
+      assert.equal(broken.ok, true);
+      assert.equal(broken.engine.id, 'adb');
+      assert.equal(broken.engine.status, 'broken');
+      assert.equal(broken.engine.manual, true);
+      assert.equal(broken.engine.managed, false);
+      assert.equal(broken.engine.installable, false);
+      assert.equal(broken.engine.path, badExe);
+      stored = (await readManifest(home)).engines.find((item) => item.id === 'adb');
+      assert.equal(stored.source, 'manual');
+      assert.equal(stored.verified, false);
+      assert.equal((await composeEnv(home, {}, 'win32')).env.REA_ADB_PATH, undefined, 'a broken manual path is not exported');
+      const detection = await detect(home, {}, 'win32');
+      const adbRow = engineStatus(detection.statuses.find((entry) => entry.spec.id === 'adb'));
+      assert.equal(adbRow.status, 'broken');
+      assert.equal(adbRow.manual, true);
+      assert.equal(adbRow.installable, false);
+      assert.equal(adbRow.path, badExe);
+    });
+  });
+});
+
+test('uninstallEngine and installEngine refuse manual paths; clear probes an existing automatic copy', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      const root = path.join(home, 'engines');
+      const adbDir = path.join(root, 'platform-tools');
+      const adbExe = await touch(path.join(adbDir, 'adb.exe'), 'MZ');
+      await writeManifest(home, {
+        root,
+        engines: [record({ id: 'adb', name: 'Android Platform Tools (adb)', tier: 1, path: adbDir, envVar: 'REA_ADB_PATH', verified: true, source: 'manual' })],
+      });
+
+      // Neither uninstall nor install may delete or overwrite a manual path,
+      // even one that sits under the managed root.
+      await assert.rejects(
+        () => uninstallEngine(home, 'adb'),
+        (error) => error.code === 'bad_request' && /manual path/.test(error.message),
+      );
+      assert.equal(existsSync(adbExe), true, 'uninstall left the manual directory intact');
+      let stored = (await readManifest(home)).engines.find((item) => item.id === 'adb');
+      assert.equal(stored.path, adbDir);
+      assert.equal(stored.source, 'manual');
+
+      await assert.rejects(
+        () => installEngine(home, {}, 'adb'),
+        (error) => error.code === 'bad_request' && /manual path/.test(error.message),
+      );
+      stored = (await readManifest(home)).engines.find((item) => item.id === 'adb');
+      assert.equal(stored.path, adbDir, 'install did not replace the manual record');
+      assert.equal(stored.source, 'manual');
+      assert.equal(existsSync(adbExe), true);
+
+      // Legacy source "import" is treated the same way.
+      await writeManifest(home, {
+        root,
+        engines: [record({ id: 'adb', name: 'Android Platform Tools (adb)', tier: 1, path: adbDir, envVar: 'REA_ADB_PATH', verified: true, source: 'import' })],
+      });
+      await assert.rejects(
+        () => uninstallEngine(home, 'adb'),
+        (error) => error.code === 'bad_request' && /manual path/.test(error.message),
+      );
+      await assert.rejects(
+        () => installEngine(home, {}, 'adb'),
+        (error) => error.code === 'bad_request' && /manual path/.test(error.message),
+      );
+      assert.equal(existsSync(adbExe), true);
+
+      // Restoring the automatic path re-probes the managed copy.
+      const imported = await importEngine(home, {}, { path: adbExe }, { exec: adbPass });
+      assert.equal(imported.engine.manual, true);
+      const cleared = await clearImportedEngine(home, {}, { id: 'adb' }, { exec: adbPass });
+      assert.equal(cleared.cleared, true);
+      assert.equal(cleared.engine.manual, false);
+      assert.equal(cleared.engine.managed, true);
+      assert.equal(cleared.engine.status, 'ok');
+      assert.equal(cleared.engine.version, '1.0.41');
+      assert.equal(cleared.engine.path, adbExe);
+      stored = (await readManifest(home)).engines.find((item) => item.id === 'adb');
+      assert.equal(stored.source, 'detected');
+      assert.equal(stored.verified, true);
+      assert.equal(stored.path, adbExe);
+      assert.equal((await composeEnv(home, {}, 'win32')).env.REA_ADB_PATH, adbExe);
+
+      // Importing the same managed copy again marks it manual; restoring it
+      // with a failing probe keeps the path but withholds its export.
+      await importEngine(home, {}, { path: adbExe }, { exec: adbPass });
+      const broken = await clearImportedEngine(home, {}, { id: 'adb' }, { exec: adbFail });
+      assert.equal(broken.cleared, true);
+      assert.equal(broken.engine.manual, false);
+      assert.equal(broken.engine.managed, true);
+      stored = (await readManifest(home)).engines.find((item) => item.id === 'adb');
+      assert.equal(stored.source, 'detected');
+      assert.equal(stored.verified, false);
+      assert.equal((await composeEnv(home, {}, 'win32')).env.REA_ADB_PATH, undefined, 'a failed probe is not exported');
+      const detection = await detect(home, {}, 'win32');
+      const adbRow = engineStatus(detection.statuses.find((entry) => entry.spec.id === 'adb'));
+      assert.equal(adbRow.manual, false);
+      assert.equal(adbRow.managed, true);
+      assert.equal(adbRow.installable, false);
+    });
+  });
+});
+
+test('clearImportedEngine leaves non-manual records alone; uninstall refuses paths outside the managed root', async function () {
+  await withCleanEnv(async function () {
+    await withHome(async function (home) {
+      const root = path.join(home, 'engines');
+      const externalAdb = await touch(path.join(home, 'external', 'adb.exe'), 'MZ');
+      await writeManifest(home, {
+        root,
+        engines: [record({ id: 'adb', name: 'Android Platform Tools (adb)', tier: 1, path: externalAdb, envVar: 'REA_ADB_PATH', verified: true, source: 'detected' })],
+      });
+
+      const unchanged = await clearImportedEngine(home, {}, { id: 'adb' });
+      assert.equal(unchanged.ok, true);
+      assert.equal(unchanged.cleared, false);
+      assert.equal(unchanged.engine.manual, false);
+      assert.equal(unchanged.engine.path, externalAdb);
+      let stored = (await readManifest(home)).engines;
+      assert.equal(stored.length, 1);
+      assert.equal(stored[0].id, 'adb');
+      assert.equal(stored[0].path, externalAdb);
+      assert.equal(stored[0].source, 'detected');
+
+      await assert.rejects(
+        () => clearImportedEngine(home, {}, { id: 'nope' }),
+        (error) => error.code === 'unknown_engine',
+      );
+      await assert.rejects(
+        () => clearImportedEngine(home, {}, {}),
+        (error) => error.code === 'bad_request' && /requires an id/.test(error.message),
+      );
+      await assert.rejects(
+        () => clearImportedEngine(home, {}, '   '),
+        (error) => error.code === 'bad_request' && /requires an id/.test(error.message),
+      );
+
+      await assert.rejects(
+        () => uninstallEngine(home, 'adb'),
+        (error) => error.code === 'bad_request' && /was not installed by rea-powerpack/.test(error.message),
+      );
+      assert.equal(existsSync(externalAdb), true);
+      stored = (await readManifest(home)).engines;
+      assert.equal(stored.length, 1, 'rejected uninstall leaves the record alone');
+      await assert.rejects(
+        () => uninstallEngine(home, 'nope'),
+        (error) => error.code === 'unknown_engine',
+      );
+    });
+  });
 });

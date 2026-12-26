@@ -62,10 +62,16 @@ Settings 卡片里如实汇报。**
 **没有裸 `missing` 的 external 引擎。** 一个外部引擎要么 `external_ok`，要么
 `external_missing`——这样卡片就不会假装「点一下就能修好」一个它根本不管的东西。
 
+**手动指定的引擎**在卡片上标「手动指定」（`manual:true`）。它的路径优先于环境变量
+（包括 `REA_*`）、PATH 与托管目录，且是**唯一**候选：路径失效时，有托管安装定义的引擎
+显示 `broken`，其余显示 `external_missing`，**不会**回退到另一个副本。
+点「恢复自动」或重新「指定路径」即可恢复。
+
 ## 4. 引擎目录与环境变量合成
 
 - 默认根目录：`%LOCALAPPDATA%\rea-powerpack\engines`。
-  可用 `REA_POWERPACK_HOME` 改状态目录，或在设置里写 `engineRoot`（绝对路径）改引擎目录。
+  可用 `REA_POWERPACK_HOME` 改状态目录，或在「维护」区改 `engineRoot`（绝对路径）换盘；
+  它只影响之后的托管安装与托管目录探测，不会搬迁已有文件（详见 §5.2）。
 - 每个托管引擎装在自己的子目录里（`engines/<id>/`），清单记在 `engines.json`：
   装机结果（`verified`）才参与环境变量合成，装了一半的不会污染 REA 的环境。
 - `composeEnv(home, settings)` 的合成规则，顺序有讲究：
@@ -75,14 +81,69 @@ Settings 卡片里如实汇报。**
      `'file'` 时指向文件，未声明时按路径本身；
   3. `pathPrepend` 只收集 `pathPrepend: true` 且已就绪的记录，取文件所在目录，
      **按清单顺序去重**（大小写不敏感），最后整体前置到 `PATH`；
-  4. **用户自己设的 `REA_*` 永远优先**——被顶掉的键不会出现在合成结果里，
-     而是记进 `REA_POWERPACK_OVERRIDES`（值是被保留的变量名列表），
-     这样卡片能明确告诉你「这一项用的是你的设置，不是插件的」。
+  4. **自动发现的记录不覆盖用户自己设的同名环境变量**（`REA_*`、`JAVA_HOME`、
+     `GHIDRA_INSTALL_DIR` 等）——被顶掉的键不会出现在合成结果里，而是记进
+     `REA_POWERPACK_OVERRIDES`（值是被保留的变量名列表）。手动指定的记录是显式选择，
+     不受此限（见下）。
 
 - 只读部分：插件**不会**改写你的全局环境变量，也不写注册表；所有合成只作用于
   REA 子进程的 `env`。
+- 手动路径在**检测、校验与环境变量合成**时都优先且唯一（见 §5）：已就绪（`verified:true`）
+  的手动记录，其 `envVar` 一定会写入合成结果，即使进程环境里已有同名变量（包括 `REA_*`）；
+  探测失败（`verified:false`）的手动记录不会导出，重新校验或指定路径通过后恢复。
+  点「恢复自动」后，环境变量重新按上面的规则优先。
 
-## 5. 安装顺序与依赖
+## 5. 手动指定引擎路径与引擎目录
+
+适用于：软件装在别的盘、用便携版/绿色版、同一个引擎有多个副本，或者自动扫描
+（`JAVA_HOME`、`GHIDRA_INSTALL_DIR`、`PATH`、托管目录）找不到。
+
+### 5.1 逐引擎指定路径
+
+引擎矩阵每一行（`unsupported_host` 除外）都有「指定路径」入口。填**绝对路径**（支持
+`~`、`%VAR%`、`${VAR}` 展开），按引擎类型接受文件或目录：
+
+| 引擎类型 | 引擎 | 可填什么 | 落盘路径 |
+| --- | --- | --- | --- |
+| 目录型 | `java`、`ghidra`、`wabt` | 引擎根目录（含标记文件）、根目录的父目录（自动向下找一层），或根目录内文件（如 `bin\javac.exe`，向上最多 3 层） | 规范化后的引擎根目录 |
+| 文件型 | `adb`、`apktool`、`jadx`、`objdump`、`rizin`、`python`、`frida`、`dotnet`、`ilspy`、`mitmproxy` 等 | 可执行文件 / JAR 本身，或包含它的目录（在目录及其直接子目录里按探测命令、引擎声明的二进制/JAR/脚本/启动器文件名唯一匹配） | 规范化后的文件路径 |
+
+常见例子：JDK 填 `D:\jdk-25` 或 `D:\jdk-25\bin\javac.exe` → 都记为 JDK 根；Ghidra 填
+`D:\ghidra_12.1.4_PUBLIC` 或 `...\support\analyzeHeadless.bat`；WABT 填 `D:\wabt-1.0.42`
+或 `...\bin\wasm2wat.exe` → 记为 `bin` 目录；adb 填 `D:\platform-tools` → 找到 `adb.exe`；
+jadx 填 JAR 文件或它所在目录。
+
+- 写入记录 `source:"manual"` 后立即探测；无探测命令的引擎（Ghidra、JADX 等）存在即
+  `verified`；探测失败的行标 `broken` 但保留路径，方便你修正。
+- 状态行会标「手动指定」；手动记录不再参与自动扫描，失效时按 §3 显示
+  `external_missing` / `broken`，**不会**回退到环境变量、PATH 或托管目录里的另一个副本。
+- 启动 MCP 时也以已就绪的手动路径为准：进程环境里已有的同名变量（`REA_*`、`JAVA_HOME`、
+  `GHIDRA_INSTALL_DIR` 等）会被手动路径覆盖，仅用于 REA 子进程，不改你的系统环境；
+  点「恢复自动」后环境变量重新优先。
+- **恢复自动**：清除手动记录，立即按 `JAVA_HOME` / `GHIDRA_INSTALL_DIR` / `PATH` / 托管目录
+  重新探测，并把自动结果写回清单（包括无探测命令的引擎）；之后同名环境变量（`REA_*` 等）
+  重新优先于自动探测结果。
+  旧版 `POST /engines/import` 留下的 `source:"import"` 记录同样按手动记录处理，可点「恢复自动」。
+- **卸载**只删除托管引擎；手动指定的路径不会被插件删除（即使它在 `engineRoot` 内）——
+  不再使用时点「恢复自动」，再自行处理磁盘文件。
+- 请求会直接报错的情况：路径不存在、目录里找不到对应引擎或匹配到多个候选、参数缺失。
+  若显式选了引擎行但填错文件（例如给 `adb` 行选了 `javac.exe`），路径仍会保存，该行标
+  `broken` 并在「详情」里显示探测输出，不会悄悄生效，改对后点保存即可。
+
+### 5.2 修改托管引擎根目录（engineRoot）
+
+「维护」区显示当前生效的托管引擎目录与「默认 / 自定义」标识，可直接编辑并保存
+（`POST /settings {engineRoot}`；清空或「恢复默认」传 `null`）：
+
+- `engineRoot` 必须是绝对路径（`~`、`%VAR%` 会在保存前展开）；相对路径会被拒绝并保留旧值。
+- 只影响之后的托管安装（安装/重装时放到新目录）；已装好的文件不会被搬迁。
+- 恢复默认后，新安装/重装回到 `%LOCALAPPDATA%\rea-powerpack\engines`；此前装在自定义目录
+  的引擎仍按清单里的原路径识别（文件不会被搬迁）。若要卸载它们，先把 `engineRoot` 改回原目录，
+  必要时点一次「校验全部」让清单根目录同步，再卸载。
+- 手动路径是逐引擎、比 `engineRoot` 更精确的覆盖；`engineRoot` 只决定托管引擎装在哪、
+  去哪里找托管副本。
+
+## 6. 安装顺序与依赖
 
 - `jadx`、`apktool` 需要 Java：先让 `java` 变绿，否则装完仍是 `requires_dependency`。
 - `ilspy` 是 `dotnet tool`，先装 `.NET SDK`，再执行
@@ -93,16 +154,19 @@ Settings 卡片里如实汇报。**
   `checksum_mismatch`，**不会**把半成品写进清单；`github-latest` 只跟随上游最新发布，
   想要可复现就手动固定。
 
-## 6. 探测是怎么做的
+## 7. 探测是怎么做的
 
 `verifyAll` 对每个引擎跑一次轻量探测（`probe`：可执行文件 + 参数 + 可选正则），
 默认 20 秒超时，超时算 `broken`。探测只跑 `--version` 这类无副作用命令，
 不会启动 Ghidra 的图形界面，也不会替你去连设备。
 
+手动指定的引擎同样会跑探测；探测失败会保留记录并标 `broken`，路径被移动/删除则标
+`external_missing` / `broken`，由你重新指定或恢复自动。
+
 > 探测会真实执行第三方可执行文件。只安装你信任来源的引擎版本；
 > 卡片的每个版本号旁边都能看到落盘路径。
 
-## 7. 维护这张表
+## 8. 维护这张表
 
 新增引擎只需改 `lib/catalog.js`：加一条 `EngineSpec`（id / name / tier /
 platforms / envVar / envKind / pathPrepend / probe / install / docs / notes）。

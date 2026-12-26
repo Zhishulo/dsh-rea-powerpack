@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -407,4 +407,253 @@ test('index: the complete report scales to the 90-group / 60-available shape', {
   assert.equal(summary.availableGroups, 60);
   assert.deepEqual(summary.byReason, { target_required: 30 });
   assert.deepEqual(summary.gaps, [], 'a target_required lane is not a broken engine');
+});
+
+// Engine routes read the developer machine environment when auto-detecting or
+// probing. Clear the engine pointers so each HTTP test starts from the same
+// catalog state, and restore whatever was there before.
+const ENGINE_ENV_KEYS = [
+  'REA_ADB_PATH',
+  'REA_JADX_MCP_JAR',
+  'GHIDRA_INSTALL_DIR',
+  'GHIDRA_DIR',
+  'REA_GHIDRA_DIR',
+  'REA_WABT_BIN_DIRECTORY',
+  'REA_APKTOOL_COMMAND',
+];
+
+function cleanEngineEnv(t) {
+  const saved = new Map();
+  for (const key of ENGINE_ENV_KEYS) {
+    saved.set(key, process.env[key]);
+    delete process.env[key];
+  }
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
+test('http: POST /engines/import registers a manual path and /engines/import/clear restores the automatic path', { skip: missing }, async (t) => {
+  cleanEngineEnv(t);
+  const { home, registration } = await boot(t);
+  const tools = join(home, 'tools');
+  await mkdir(tools, { recursive: true });
+  const jar = join(tools, 'jadx-headless-mcp-0.7.1-all.jar');
+  await writeFile(jar, 'placeholder jar');
+
+  const imported = await call(registration, 'POST', '/rea-powerpack/engines/import', {
+    body: JSON.stringify({ path: jar }),
+  });
+  assert.equal(imported.statusCode, 200, imported.body);
+  const body = imported.json;
+  assert.deepEqual(Object.keys(body).sort(), ['engine', 'ok'], 'import responds with {ok, engine} only');
+  assert.equal(body.ok, true);
+  assert.equal(body.engine.id, 'jadx');
+  assert.equal(body.engine.manual, true);
+  assert.equal(body.engine.managed, false);
+  assert.equal(body.engine.installable, false);
+  assert.equal(body.engine.status, 'ok');
+  assert.equal(body.engine.path, jar);
+  assert.equal(body.engine.envVar, 'REA_JADX_MCP_JAR');
+
+  const state = await call(registration, 'GET', '/rea-powerpack/state');
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(state.json.settings, {
+    updatePolicy: 'notify',
+    engineRoot: join(home, 'engines'),
+    engineRootConfigured: false,
+  });
+  const jadxRow = state.json.engines.find((engine) => engine.id === 'jadx');
+  assert.ok(jadxRow, 'jadx is part of the catalog snapshot');
+  assert.equal(jadxRow.manual, true);
+  assert.equal(jadxRow.managed, false);
+  assert.equal(jadxRow.path, jar);
+
+  const cleared = await call(registration, 'POST', '/rea-powerpack/engines/import/clear', {
+    body: JSON.stringify({ id: 'jadx' }),
+  });
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.equal(cleared.json.ok, true);
+  assert.equal(cleared.json.cleared, true);
+  assert.equal(cleared.json.engine.id, 'jadx');
+  assert.equal(cleared.json.engine.manual, false);
+  assert.equal(cleared.json.engine.path, null);
+  assert.ok(
+    ['missing', 'requires_dependency'].includes(cleared.json.engine.status),
+    'after clearing, jadx is back to automatic detection: ' + cleared.json.engine.status,
+  );
+
+  const afterClear = await call(registration, 'GET', '/rea-powerpack/state');
+  const jadxAfter = afterClear.json.engines.find((engine) => engine.id === 'jadx');
+  assert.equal(jadxAfter.manual, false);
+  assert.equal(jadxAfter.path, null);
+
+  const again = await call(registration, 'POST', '/rea-powerpack/engines/import/clear', {
+    body: JSON.stringify({ id: 'jadx' }),
+  });
+  assert.equal(again.statusCode, 200, again.body);
+  assert.equal(again.json.ok, true);
+  assert.equal(again.json.cleared, false, 'clearing an automatically detected engine is a no-op');
+  assert.equal(again.json.engine.manual, false);
+
+  const ghidra = join(home, 'ghidra_11.0_PUBLIC');
+  await mkdir(join(ghidra, 'support'), { recursive: true });
+  await writeFile(join(ghidra, 'support', 'analyzeHeadless.bat'), '@echo off');
+  const ghidraImport = await call(registration, 'POST', '/rea-powerpack/engines/import', {
+    body: JSON.stringify({ path: ghidra }),
+  });
+  assert.equal(ghidraImport.statusCode, 200, ghidraImport.body);
+  assert.equal(ghidraImport.json.engine.id, 'ghidra');
+  assert.equal(ghidraImport.json.engine.manual, true);
+  assert.equal(ghidraImport.json.engine.managed, false);
+  assert.equal(ghidraImport.json.engine.status, 'external_ok');
+  assert.equal(ghidraImport.json.engine.path, ghidra);
+  assert.equal(ghidraImport.json.engine.envVar, 'GHIDRA_INSTALL_DIR');
+
+  // With GHIDRA_INSTALL_DIR pointing at the folder, clearing drops the manual
+  // record and automatic detection picks the same folder up as detected.
+  process.env.GHIDRA_INSTALL_DIR = ghidra;
+  const ghidraClear = await call(registration, 'POST', '/rea-powerpack/engines/import/clear', {
+    body: JSON.stringify({ id: 'ghidra' }),
+  });
+  assert.equal(ghidraClear.statusCode, 200, ghidraClear.body);
+  assert.equal(ghidraClear.json.cleared, true);
+  assert.equal(ghidraClear.json.engine.manual, false);
+  assert.equal(ghidraClear.json.engine.status, 'external_ok');
+  assert.equal(ghidraClear.json.engine.path, ghidra);
+
+  delete process.env.GHIDRA_INSTALL_DIR;
+  const ghidraState = await call(registration, 'GET', '/rea-powerpack/state');
+  const ghidraRow = ghidraState.json.engines.find((engine) => engine.id === 'ghidra');
+  assert.equal(ghidraRow.manual, false);
+  assert.equal(ghidraRow.status, 'external_ok');
+  assert.equal(ghidraRow.path, ghidra, 'the detected record keeps the resolved path after the env var is removed');
+});
+
+test('http: manual import errors map to coded 400s and uninstall/install protect manual paths', { skip: missing }, async (t) => {
+  cleanEngineEnv(t);
+  const { home, registration } = await boot(t);
+  const post = (route, body) => call(registration, 'POST', '/rea-powerpack' + route, { body: JSON.stringify(body) });
+  const tools = join(home, 'tools');
+  await mkdir(tools, { recursive: true });
+  const jar = join(tools, 'jadx-headless-mcp-0.7.1-all.jar');
+  await writeFile(jar, 'placeholder jar');
+  const notes = join(tools, 'notes.txt');
+  await writeFile(notes, 'not a jar');
+
+  const missingPath = await post('/engines/import', {});
+  assert.equal(missingPath.statusCode, 400);
+  assert.equal(missingPath.json.ok, false);
+  assert.equal(missingPath.json.error.code, 'bad_request');
+  assert.match(missingPath.json.error.message, /requires a path/);
+
+  const unknownId = await post('/engines/import', { path: jar, id: 'nope' });
+  assert.equal(unknownId.statusCode, 400);
+  assert.equal(unknownId.json.error.code, 'unknown_engine');
+
+  const nonexistent = await post('/engines/import', { path: join(home, 'missing.jar') });
+  assert.equal(nonexistent.statusCode, 400);
+  assert.equal(nonexistent.json.error.code, 'no_engine');
+  assert.match(nonexistent.json.error.message, /does not exist/);
+
+  const wrongFile = await post('/engines/import', { path: notes, id: 'jadx' });
+  assert.equal(wrongFile.statusCode, 400);
+  assert.equal(wrongFile.json.error.code, 'bad_request');
+  assert.match(wrongFile.json.error.message, /expects a \.jar file/);
+
+  const stillEmpty = await call(registration, 'GET', '/rea-powerpack/state');
+  assert.equal(stillEmpty.json.engines.some((engine) => engine.manual), false, 'rejected imports leave no manual record behind');
+
+  const imported = await post('/engines/import', { path: jar });
+  assert.equal(imported.statusCode, 200, imported.body);
+  assert.equal(imported.json.engine.manual, true);
+
+  const uninstall = await post('/engines/uninstall', { id: 'jadx' });
+  assert.equal(uninstall.statusCode, 400);
+  assert.equal(uninstall.json.error.code, 'bad_request');
+  assert.match(uninstall.json.error.message, /manual path/);
+  assert.equal(existsSync(jar), true, 'uninstall never deletes a manually imported file');
+
+  const install = await post('/engines/install', { id: 'jadx' });
+  assert.equal(install.statusCode, 400);
+  assert.equal(install.json.error.code, 'bad_request');
+  assert.match(install.json.error.message, /manual path/);
+  assert.equal(existsSync(jar), true, 'install never replaces a manually imported file');
+
+  const afterProtection = await call(registration, 'GET', '/rea-powerpack/state');
+  const jadxRow = afterProtection.json.engines.find((engine) => engine.id === 'jadx');
+  assert.equal(jadxRow.manual, true);
+  assert.equal(jadxRow.path, jar);
+
+  const clearUnknown = await post('/engines/import/clear', { id: 'nope' });
+  assert.equal(clearUnknown.statusCode, 400);
+  assert.equal(clearUnknown.json.error.code, 'unknown_engine');
+
+  const clearMissing = await post('/engines/import/clear', {});
+  assert.equal(clearMissing.statusCode, 400);
+  assert.equal(clearMissing.json.error.code, 'bad_request');
+  assert.match(clearMissing.json.error.message, /requires an id/);
+});
+
+test('http: POST /settings validates engineRoot and /state reports the effective root', { skip: missing }, async (t) => {
+  cleanEngineEnv(t);
+  const { home, registration } = await boot(t);
+  const setSettings = (body) => call(registration, 'POST', '/rea-powerpack/settings', { body: JSON.stringify(body) });
+  const readState = async () => (await call(registration, 'GET', '/rea-powerpack/state')).json;
+  const defaultRoot = join(home, 'engines');
+
+  const relative = await setSettings({ engineRoot: 'relative/path' });
+  assert.equal(relative.statusCode, 400);
+  assert.equal(relative.json.error.code, 'bad_request');
+  assert.match(relative.json.error.message, /absolute directory path/);
+  let current = await readState();
+  assert.equal(current.settings.engineRoot, defaultRoot);
+  assert.equal(current.settings.engineRootConfigured, false);
+
+  const blank = await setSettings({ engineRoot: '   ' });
+  assert.equal(blank.statusCode, 400);
+  assert.equal(blank.json.error.code, 'bad_request');
+  assert.match(blank.json.error.message, /absolute directory path/);
+
+  const numeric = await setSettings({ engineRoot: 123 });
+  assert.equal(numeric.statusCode, 400);
+  assert.equal(numeric.json.error.code, 'bad_request');
+  assert.match(numeric.json.error.message, /absolute directory path or null/);
+
+  const custom = join(home, 'custom-engines');
+  const customRes = await setSettings({ engineRoot: custom });
+  assert.equal(customRes.statusCode, 200, customRes.body);
+  assert.equal(customRes.json.ok, true);
+  assert.equal(customRes.json.settings.engineRoot, custom);
+  assert.equal(customRes.json.settings.updatePolicy, 'notify');
+  current = await readState();
+  assert.equal(current.settings.engineRoot, custom);
+  assert.equal(current.settings.engineRootConfigured, true);
+
+  // A manual import still works while a custom engine root is configured.
+  const tools = join(home, 'tools');
+  await mkdir(tools, { recursive: true });
+  const jar = join(tools, 'jadx-headless-mcp-0.7.1-all.jar');
+  await writeFile(jar, 'placeholder jar');
+  const imported = await call(registration, 'POST', '/rea-powerpack/engines/import', {
+    body: JSON.stringify({ path: jar }),
+  });
+  assert.equal(imported.statusCode, 200, imported.body);
+  current = await readState();
+  assert.equal(current.settings.engineRoot, custom);
+  assert.equal(current.engines.find((engine) => engine.id === 'jadx').manual, true);
+
+  const reset = await setSettings({ engineRoot: null });
+  assert.equal(reset.statusCode, 200, reset.body);
+  assert.equal(reset.json.ok, true);
+  assert.equal(reset.json.settings.engineRoot, null);
+  current = await readState();
+  assert.deepEqual(current.settings, {
+    updatePolicy: 'notify',
+    engineRoot: defaultRoot,
+    engineRootConfigured: false,
+  });
 });

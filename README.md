@@ -12,7 +12,7 @@ Ghidra、JADX、WABT、frida 这些引擎得在这台机器上真的能跑。
 [![dsh market](https://img.shields.io/badge/dsh%20market-listed-2ea44f.svg)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Zhishulo__dsh-rea-powerpack.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](package.json)
-[![version](https://img.shields.io/badge/version-0.2.2-informational.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.3.0-informational.svg)](CHANGELOG.md)
 
 仓库：<https://github.com/Zhishulo/dsh-rea-powerpack> · npm：<https://www.npmjs.com/package/dsh-rea-powerpack>（源码、issue 与发行版都在这里）
 
@@ -29,7 +29,11 @@ dsh-rea-powerpack 干三件事：
 - **一张卡片说清全部状态**：REA 版本、pin 来源、引擎就绪数、最近体检、更新策略，
   以及每个引擎的 tier / 版本 / 状态徽章 / 动作按钮。
 - **安装即校验**：带 sha256 的引擎强制校验，半装状态不进清单、不进环境变量。
-- **用户设置优先**：你手动设的 `REA_*` 环境变量永远赢，被保留的变量名会列出来。
+- **依赖装在别的盘也能用**：自动扫描找不到时，可在引擎行里逐个「指定路径」
+  （填可执行文件/JAR 或安装目录都行，插件会规范化），也可在维护区把托管引擎根目录
+  `engineRoot` 换到别的盘；手动路径失效时不会悄悄回退到别的副本。
+- **用户设置优先**：你手动设的 `REA_*` 环境变量优先，被保留的变量名会记进
+  `REA_POWERPACK_OVERRIDES`；卡片里逐引擎「指定路径」是更具体的手动选择，优先于环境变量。
 - **更新不赌运气**：新版本先在影子目录里握手体检（serverInfo 版本 + 工具数 ≥ 200），
   通过了才进配置档；进配置档后复检失败自动回滚，坏版本进 `withheldBuilds`。
 - **失败可解释**：所有错误走稳定错误码 + 中英双语文案；未知码原样显示，不吞。
@@ -77,19 +81,21 @@ REA_POWERPACK_HOME=/tmp/rea-empty node dev/verify-mcp.mjs --launcher "<repo>/lib
 
 ## 安装
 
-`0.2.2` 起面向 DSH 0.3.0-rc.2 及更高的 0.3 版本（已在 DSH 0.3.0-rc.5 上验证），peer 范围
+`0.3.0` 起面向 DSH 0.3.0-rc.2 及更高的 0.3 版本（已在 DSH 0.3.0-rc.5 上验证），peer 范围
 保持 `>=0.3.0-rc.2 <0.4.0-0`；DSH 0.3.0-rc.1 请继续使用 `0.2.0`，更旧的 DSH 请继续使用 `0.1.9`。
 插件要求 **Node >= 22.19.0**（REA 自身要求），DSH 桌面版 / web / tui 均可。
 DSH 0.3 宿主自身要求 Node **24.22.3+（24.x）或 26.13.1+（26.x）**，请按宿主要求准备运行时。
 
 > **发布状态**：已发布到 npm —— <https://www.npmjs.com/package/dsh-rea-powerpack>
-> （首版 `0.1.3`，当前 `0.2.2`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免，`0.1.8` 对齐宿主的严格豁免校验并适配 REA 6.10 的能力分组，`0.1.9` 修 CI 门禁（无语义变更），`0.2.0` 适配 DSH 0.3.0-rc.1 的设置分区与 MCP 启动超时，`0.2.1` 将最低运行时对齐到 DSH 0.3.0-rc.2，`0.2.2` 适配 DSH 0.3.0-rc.5 并修正升级修复命令）。
+> （首版 `0.1.3`，当前 `0.3.0`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免，`0.1.8` 对齐宿主的严格豁免校验并适配 REA 6.10 的能力分组，`0.1.9` 修 CI 门禁（无语义变更），`0.2.0` 适配 DSH 0.3.0-rc.1 的设置分区与 MCP 启动超时，`0.2.1` 将最低运行时对齐到 DSH 0.3.0-rc.2，`0.2.2` 适配 DSH 0.3.0-rc.5 并修正升级修复命令，`0.3.0` 支持手动指定引擎路径与编辑 `engineRoot`）。
 
-**DSH 0.3.0-rc.2 及更高版本用户请安装 `0.2.2` 或更高版本。** 升级到 DSH 0.3.0-rc.5 后若
+**DSH 0.3.0-rc.2 及更高版本用户请安装 `0.3.0` 或更高版本。** 升级到 DSH 0.3.0-rc.5 后若
 `mcp__rea__*` 消失，通常是 profile 里的官方依赖还钉在旧 rc：按
 [故障排查](docs/TROUBLESHOOTING.md#0-升级-dsh-之后mcp__rea-工具全部消失)把 `@deepseek-ai/dsh-*`
 对齐到当前运行时。`0.2.2` 生成的修复命令已自带 `--config.auto-install-peers=false`。设置卡片仍在
 新版 `settings.section` 分区，MCP 启动/调用超时仍为 15 分钟；无需版本豁免，更新后重启 DSH。
+`0.3.0` 新增手动指定引擎路径（见 [docs/ENGINES.md](docs/ENGINES.md#5-手动指定引擎路径与引擎目录)），
+面向把引擎装在非默认位置（例如 D 盘）的用户。
 
 ### npm 安装（推荐）
 
@@ -144,9 +150,12 @@ node dev/install-plugin.mjs --repo .             # 真正安装
    （`pnpm add rea-agents@x.y.z --save-exact`）。
 3. **装引擎**：概览会告诉你「引擎就绪数 x/y」。先在矩阵里装 tier 0/1
    （Java、Ghidra → adb、apktool、jadx、wabt、python、frida）。
-   依赖顺序见 [docs/ENGINES.md](docs/ENGINES.md#5-安装顺序与依赖)。
-4. **跑一次体检**：「能力体检 → 运行体检」，确认 REA 实际暴露的工具数（正常 ≥ 200）。
-5. **选更新策略**：默认 `notify`（只提示）。想随时跟进可改 `auto-idle`。
+   依赖顺序见 [docs/ENGINES.md](docs/ENGINES.md#6-安装顺序与依赖)。
+4. **引擎装在别的盘 / 自动扫描找不到？** 在矩阵里找到对应行，点「指定路径」，填可执行文件、
+   JAR 或安装目录；托管引擎也可以在「维护」区把 `engineRoot` 改到别的盘。规则与目录/文件
+   写法见 [docs/ENGINES.md](docs/ENGINES.md#5-手动指定引擎路径与引擎目录)。已经变绿就跳过这步。
+5. **跑一次体检**：「能力体检 → 运行体检」，确认 REA 实际暴露的工具数（正常 ≥ 200）。
+6. **选更新策略**：默认 `notify`（只提示）。想随时跟进可改 `auto-idle`。
 
 ## 状态目录与引擎目录
 
@@ -161,11 +170,25 @@ node dev/install-plugin.mjs --repo .             # 真正安装
 | `state.json` | 最近一次体检与最近一次热重载的结果（卡片"最近体检时间"读它） |
 | `logs/powerpack.log` | JSONL 日志：每次安装/校验/升级/回滚/重载一条 |
 
-引擎默认装在 `...\rea-powerpack\engines\<id>\`；在设置里改 `engineRoot` 可换盘。
-**移动或删除引擎目录后**，点一次「全部校验」，卡片会把对应行标成 `missing`，
-不会继续引用一个不存在的路径。
+引擎默认装在 `...\rea-powerpack\engines\<id>\`。在「维护」区可以把 `engineRoot` 改成别的
+绝对路径（保存后显示「自定义」，可一键「恢复默认」）：它只影响**之后的托管安装**，已经装好的
+文件不会被搬迁，仍按清单里的原路径识别；新安装/重装才会放进新目录。
+
+外部引擎、压缩包解压到别处的引擎，不需要放进 `engineRoot`：在「引擎矩阵」对应行点
+**「指定路径」**，可以填可执行文件/JAR，也可以填安装目录，插件会规范化并记住；点
+**「恢复自动」**会清除手动记录并重新按环境变量 / PATH / 托管目录探测，环境变量重新生效。
+手动路径在探测、校验与启动 MCP 时都优先于自动扫描和同名环境变量（包括 `REA_*`）；
+路径失效时卡片会标成 `external_missing` / `broken` 并保留你的设置，**不会**悄悄换成另一个副本。
+「恢复自动」或「卸载」都不会删除你手动指定位置里的文件。
+
+**移动或删除引擎目录后**，点一次「全部校验」：托管引擎会按现状重新标记；手动指定的引擎
+失效后需要重新「指定路径」或「恢复自动」，不会继续引用一个不存在的路径。
 
 ## 引擎矩阵
+
+自动扫描不到已经装在别处的引擎？在矩阵对应行点**「指定路径」**即可手动指定，规则见
+[docs/ENGINES.md](docs/ENGINES.md#5-手动指定引擎路径与引擎目录)。托管引擎还可以在「维护」区
+修改 `engineRoot`。
 
 | id | 名称 | tier | 环境变量 | 安装 |
 | --- | --- | --- | --- | --- |
@@ -228,6 +251,10 @@ sigrok、pwntools、wakaru、process-capture）：卡片会以 `unsupported_host
 
 ## 故障排查
 
+**引擎装在 D 盘 / 自动扫描找不到？** 不需要改系统环境变量：在引擎行点**「指定路径」**，
+填可执行文件/JAR 或安装目录；托管引擎还可以在「维护」区把 `engineRoot` 换到别的盘。
+规则与示例见 [docs/ENGINES.md](docs/ENGINES.md#5-手动指定引擎路径与引擎目录)。
+
 **DSH 升级后 `mcp__rea__*` 工具全部消失？** 这是首要排查项：DSH 0.2.2-rc.1 起，
 运行时版本与 profile 里 `@deepseek-ai/dsh-*` 依赖对不上时，插件兼容性预检会**静默禁用**
 对应的 MCP 行。卡片顶部横幅会给出修复命令；依赖对齐后一般 `POST /rea-powerpack/reload`
@@ -260,8 +287,10 @@ sigrok、pwntools、wakaru、process-capture）：卡片会以 `unsupported_host
   ② 安装托管引擎时从 `lib/catalog.js` 里写死的官方 URL 下载（jadx 带 sha256 强校验；
   没有官方校验和的下载项会在报告里如实说明）。不主动上报任何数据。
 - **不改全局环境**：不写注册表、不改系统 `PATH`；合成出的 `env` 只在启动 REA
-  子进程时生效。你手动设置的 `REA_*` 永远优先，被保留的变量名会出现在
-  `REA_POWERPACK_OVERRIDES` 里。
+  子进程时生效。你手动设置的 `REA_*` 优先，被保留的变量名会记进 `REA_POWERPACK_OVERRIDES`；
+  但卡片里给某个引擎「指定路径」后，该引擎以手动路径为准（优先于同名环境变量，包括 `REA_*`）。
+  「指定路径」只影响插件对引擎的探测、校验与环境变量合成，不会改动或删除引擎文件；
+  「恢复自动」只清除手动记录，之后环境变量重新生效。
 - **权限**：用 winget 装 Python/.NET 时可能弹 UAC，那是 Windows 包的正常提示。
 - **不装引擎也能用**：REA 仍能正常启动；依赖缺失的工具返回 `provider_unavailable`，
   卡片会告诉你缺哪个引擎、装它要多久。

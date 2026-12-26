@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.0 — 手动指定引擎路径（issue #1）
+
+支持把不在 C 盘的引擎手动指给插件，并允许修改托管安装目录。解决
+[issue #1](https://github.com/Zhishulo/dsh-rea-powerpack/issues/1)：此前外部引擎只能靠环境变量与 PATH 自动扫描，
+不装在 C 盘或装在非标准目录时无法告诉插件去哪里找；`engineRoot` 也只能改状态文件，没有界面入口。
+
+### 新增
+
+- 逐引擎手动指定路径：引擎行新增「指定路径」，可填目录或引擎文件（支持绝对路径以及 `~`、`%VAR%`、
+  `${VAR}` 写法），插件会解析到规范位置（如 JDK 根目录、`wabt/bin`、`adb.exe`、jadx jar）。手动记录
+  以 `source: "manual"` 保存，在检测、校验与启动 MCP 时都严格使用指定路径，优先于自动扫描和
+  同名环境变量（含 `REA_*`、`JAVA_HOME`、`GHIDRA_INSTALL_DIR`）；
+  路径失效时状态变为 `broken`/`external_missing` 并保留记录，不会悄悄回退到自动发现。旧版本通过
+  `/engines/import` 写入的 `source: "import"` 记录按手动记录处理。
+- 「恢复自动」：删除手动记录并立即重新探测，恢复环境变量 / PATH / `engineRoot` 的自动发现；不移动、
+  不删除磁盘上的任何文件。
+- 维护区新增托管安装目录（`engineRoot`）编辑与「恢复默认」；只影响之后通过插件安装的引擎，不搬迁已有
+  引擎，也不会删除引擎文件。状态里新增 `engineRootConfigured`，UI 可区分默认目录与自定义目录。
+- 新接口 `POST /rea-powerpack/engines/import/clear`（请求体 `{id}`，响应 `{ok, engine, cleared}`）；
+  `POST /rea-powerpack/engines/import` 仍返回 `{ok, engine}`，现在可选择目录或文件并自动解析到引擎路径
+  （可传 `id` 指定引擎）。
+- 手动指定与 `engineRoot` 的中英文界面文案、`docs/ENGINES.md` 第 5 节、`docs/TROUBLESHOOTING.md` 第 5.5 节，
+  以及对应的 HTTP 与客户端回归测试。
+
+### 修复
+
+- 手动指定的路径即使落在 `engineRoot` 目录内也不再被视为「托管安装」：不会出现卸载按钮，卸载逻辑也
+  不会删除它。
+- `verifyAll` 在没有探针的引擎（如 Ghidra、jadx）上探测成功后会写回 `verified: true`，恢复自动后启动器
+  能正确注入环境变量；已失效的手动记录不再被误标为可用。
+- 文件型环境变量只接受文件，不再把同名目录当作可用引擎；保存 `engineRoot` 时非绝对路径会被拒绝
+  并保留原值。
+
+### 升级提示
+
+- 本版兼容 DSH `0.3.0-rc.5`，peer 范围保持 `>=0.3.0-rc.2 <0.4.0-0`，无需升级 DSH；升级插件后重启 DSH
+  让新的客户端与宿主代码生效。
+- 之前通过 `/engines/import` 配好的引擎会继续生效，并按手动指定展示，可在引擎行点「恢复自动」回到自动发现。
+
 ## 0.2.2 — 适配 DSH 0.3.0-rc.5
 
 这一版在 DSH `0.3.0-rc.5` 上验证通过：宿主、Web 服务、设置插槽与 MCP 客户端相关包的代码契约
