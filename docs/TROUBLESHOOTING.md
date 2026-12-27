@@ -5,7 +5,7 @@
 
 ## 0. 升级 DSH 之后：`mcp__rea__*` 工具全部消失
 
-**症状**：DSH 升级（例如 `0.3.0-rc.2` → `0.3.0-rc.5`）并重启后，模型侧 `mcp__rea__*`
+**症状**：DSH 升级（例如 `0.3.0-rc.5` → `0.4.0-rc.1`）并重启后，模型侧 `mcp__rea__*`
 工具全部消失；卡片本身还能打开，但「维护 → MCP 行」显示缺失或被禁用，
 `GET /rea-powerpack/state` 里 `mcp.disabled` 为 `true`、`compat.ok` 为 `false`。
 DSH 日志里通常没有任何报错——**这一行是被静默禁用的**。
@@ -38,9 +38,9 @@ MCP 行）禁用，而不是让它加载失败。典型情形：DSH 升了，但
 ```powershell
 cd "%USERPROFILE%\.dsh\profiles\<profile>"
 pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDATA%\pnpm\store\v11" `
-   @deepseek-ai/dsh-mcp-client@0.3.0-rc.5 `
-   @deepseek-ai/dsh-computer-use@0.3.0-rc.5 `
-   @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.3.0-rc.5
+   @deepseek-ai/dsh-mcp-client@0.4.0-rc.1 `
+   @deepseek-ai/dsh-computer-use@0.4.0-rc.1 `
+   @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.4.0-rc.1
 ```
 
 要点：
@@ -49,12 +49,16 @@ pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDA
   `%LOCALAPPDATA%\pnpm\store\v11`）。漏了会报 `ERR_PNPM_UNEXPECTED_STORE`——不是包坏了，
   是 pnpm 拒绝跨 store 安装。
 - **`--config.auto-install-peers=false` 必须带**：DSH 宿主自己提供 `@deepseek-ai/dsh` 与
-  `@deepseek-ai/dsh-*` peer；让 pnpm 自动安装 peer 会尝试解析尚未发布的 `0.3.0` 稳定版，
-  报 `No matching version found for @deepseek-ai/dsh@>=0.3.0 <0.4.0`。`0.2.2` 起，卡片与 `/compat` 生成的
+  `@deepseek-ai/dsh-*` peer；让 pnpm 自动安装 peer 会尝试解析宿主包并可能报
+  `No matching version found`（例如 0.3 时期解析尚未发布的 `0.3.0` 稳定版）。`0.2.2` 起，卡片与 `/compat` 生成的
   `issues[].remedy` 已自带这个参数；旧版 remedy 若缺少它，请按上面的命令补上。
 - 版本号写**精确版本**（`--save-exact`），不要 `^`、不要 `latest`：预检比的是精确版本。
   实际要升哪些包，以横幅或 `/compat` 的 `issues[].name` 为准；上例是三个常见依赖，
-   版本号一律取 `/compat` 里的 `runtime`（示例是 `0.3.0-rc.5`）。
+   版本号一律取 `/compat` 里的 `runtime`（示例是 `0.4.0-rc.1`）。`0.4.0-rc.1` 在 npm 上位于
+   `next` tag，必须写精确版本，不要用 `latest`。
+- **第三方 bundle 也要兼容 0.4**：dshmarket、dsh-chat-import 等带 DSH 兼容声明的 bundle 旧版会在
+  预检阶段被整包跳过（例如 `dshmarket@1.88.1`、`dsh-chat-import@0.26.10`），请升到兼容版本
+  （实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0`）。
 - 命令不硬编码 registry，pnpm 会沿用 profile 目录下 `.npmrc` 的配置（例如本机指向镜像）；
   若临时改用其它 registry，先确认该 prerelease 已同步，否则会得到 404。
 - 不要只升 `dsh-mcp-client` 而留下同版本组的其它依赖：混版本同样会被预检拦下。

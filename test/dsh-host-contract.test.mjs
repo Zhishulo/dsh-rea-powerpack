@@ -7,19 +7,19 @@ import { profileDir, readService } from '../lib/reload.js';
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const manifest = JSON.parse(read('package.json'));
 
-test('DSH host contract: 0.3.0-rc.2 through 0.3.0-rc.5 are supported without a version exemption', () => {
-  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5']) {
+test('DSH host contract: 0.3.0-rc.2 through 0.4.0 are supported without a version exemption', () => {
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.4.0-rc.1', '0.4.0']) {
     const result = evaluateCompat(manifest, version);
     assert.equal(result.ok, true, version + ' ' + JSON.stringify(result.requirements));
     assert.deepEqual(result.requirements, {}, version + ' satisfies the peer range directly');
   }
 });
 
-test('DSH host contract: the peer range covers 0.3 and excludes other hosts', () => {
-  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.3.0']) {
+test('DSH host contract: the peer range covers 0.3 and 0.4 and excludes other hosts', () => {
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.3.0', '0.4.0-rc.1', '0.4.0']) {
     assert.equal(evaluateCompat(manifest, version).ok, true, version);
   }
-  for (const version of ['0.1.9', '0.2.2-rc.5', '0.3.0-rc.1', '0.4.0-rc.1', '0.4.0']) {
+  for (const version of ['0.1.9', '0.2.2-rc.5', '0.3.0-rc.1', '0.4.0-alpha.1', '0.4.0-beta.1', '0.5.0-rc.1', '0.5.0']) {
     assert.equal(evaluateCompat(manifest, version).ok, false, version);
   }
 });
@@ -31,7 +31,7 @@ test('DSH host contract: stdio startup and tool timeouts are explicit', () => {
   assert.match(patch, /^\s+failOnStartupError: false$/m);
 });
 
-test('DSH host contract: the client uses the 0.3 Settings section slot', () => {
+test('DSH host contract: the client uses the 0.3+ Settings section slot', () => {
   const client = read('lib/client.js');
   assert.match(client, /var SLOT_NAME = 'settings\.section';/);
   assert.doesNotMatch(client, /settings\.plugins\.tab/);

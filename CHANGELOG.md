@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.0 — 适配 DSH 0.4.0-rc.1
+
+这一版在 DSH `0.4.0-rc.1` 上验证通过。DSH 0.4 的升级指南（alpha.1–alpha.3 共 28 条）经逐条审计均不涉及
+本插件的运行时代码；唯一阻断是 `package.json` 的 peer 范围只覆盖 DSH 0.3。本版扩展 peer 范围，并同步测试、
+文档与升级示例。
+
+### 变更
+
+- `package.json`：版本 `0.4.0`；`@deepseek-ai/dsh` peer 范围由 `>=0.3.0-rc.2 <0.4.0-0` 改为
+  `>=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`，保留 DSH 0.3 支持并覆盖 `0.4.0-rc.1` 与
+  `0.4.0` 稳定版，排除 0.4.0-alpha/beta 与 0.5。
+- 无运行时代码变化：`settings.section` 设置分区、`dsh.client.inject`、MCP 行配置
+  （`rea-powerpack-mcp`、`serverName: rea`、15 分钟启动/调用超时、`failOnStartupError: false`）、
+  Cordis 4.3 下的 `readService`/Loader 读取路径与 `/rea-powerpack/reload` 热重载均保持可用。
+- 测试：`test/dsh-host-contract.test.mjs` 的 host contract 断言更新为 DSH 0.3.0-rc.2–0.4.0 兼容，
+  0.4.0-alpha.1 与 0.5.x 仍被拒绝；设置分区断言标签更新为 0.3+。
+- 文档：README 兼容性与发布状态、ARCHITECTURE 版本历史、`docs/TROUBLESHOOTING.md` 与
+  `docs/UPDATES.md` 的升级示例同步到 `0.4.0-rc.1`。
+
+### 升级提示
+
+- DSH 0.4.0-rc.1 用户请升级到 `0.4.0` 或更高版本；DSH 0.3.x 用户可继续使用本版（peer 仍覆盖 0.3.0-rc.2+）。
+- 升级 DSH 到 0.4.0-rc.1 时，profile 里钉在 `0.3.0-rc.5` 的 `@deepseek-ai/dsh-mcp-client`、
+  `@deepseek-ai/dsh-computer-use`、`@deepseek-ai/dsh-experimental-computer-use-cua-driver-native` 必须一起升到
+  `0.4.0-rc.1`（npm 上在 `next` tag，不是 `latest`），否则官方包 peer 精确匹配失败，MCP 行会被预检禁用；
+  同时把 `dshmarket` 升到 `1.89.1`、`dsh-chat-import` 升到 `0.27.0`（二者旧版 bundle 不兼容 DSH 0.4）。
+  升级插件与依赖后重启 DSH。
+
 ## 0.3.1 — 同步 MITNC-1.0 许可
 
 上游已在 `0.3.0` 发布后把仓库许可改为 MIT + NO CLAUDE License（MITNC-1.0）。`0.3.0` 的 npm 包在合入该
