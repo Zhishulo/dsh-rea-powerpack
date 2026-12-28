@@ -14,7 +14,7 @@ Status: **MERGED — the plugin is listed in the DSH market catalog.**
 | live entry | `data/plugins/Zhishulo__dsh-rea-powerpack.yml` (sha `e13a001ea5`) |
 | plugin version submitted | 0.1.4 (published on npm) |
 
-> 目录条目的 `version` 字段是**提交时**的快照，之后 0.1.5 / 0.1.6 / 0.1.7 的发布不需要重新提交：
+> 提交记录中的版本是**提交时**的快照，后续发布无需重新提交目录（当前 YAML 没有固定版本字段）：
 > 目录只记录 GitHub + npm 包名，实际安装走的始终是 `npm latest`。
 
 ## Entry file
