@@ -330,7 +330,7 @@ test('auditProfile: the remedy prefers the newest pnpm store layout', async (t) 
 
 // ------------------------------------------------------------- loader rows --
 
-test('auditRows: new-style options.disabled rows explain themselves', () => {
+test('auditRows: only matched disabled rows are compatibility findings', () => {
   const issues = [
     {
       name: '@deepseek-ai/dsh-mcp-client',
@@ -343,7 +343,8 @@ test('auditRows: new-style options.disabled rows explain themselves', () => {
       id: 'include:rea-powerpack-mcp',
       options: { name: '@deepseek-ai/dsh-mcp-client', disabled: true },
     },
-    { id: 'other', options: { name: '@deepseek-ai/dsh-market' }, disabled: true },
+    { id: 'preset', options: { name: '@deepseek-ai/dsh-tool-bash', disabled: true } },
+    { id: 'enabled', options: { name: '@deepseek-ai/dsh-mcp-client', disabled: false } },
     { id: 'plain', options: { name: 'dsh-rea-powerpack' } },
   ]
   const audited = auditRows(rows, { issues: issues })
@@ -352,8 +353,10 @@ test('auditRows: new-style options.disabled rows explain themselves', () => {
   assert.equal(audited[0].disabled, true)
   assert.equal(audited[0].reason, 'incompatible_requirements')
   assert.deepEqual(audited[0].requirements, { '@deepseek-ai/dsh-tools': '0.2.1-rc.3' })
-  assert.equal(audited[1].reason, 'disabled_by_host')
-  assert.equal(audited[1].requirements, null)
+  assert.equal(audited[1].id, 'enabled')
+  assert.equal(audited[1].disabled, false)
+  assert.equal(audited[1].reason, 'requirements_unmet')
+  assert.deepEqual(audited[1].requirements, issues[0].requirements)
 })
 
 test('auditRows: legacy entry.disabled and generators are accepted', () => {
@@ -361,9 +364,9 @@ test('auditRows: legacy entry.disabled and generators are accepted', () => {
     yield { id: 'legacy', name: '@deepseek-ai/dsh-tools', disabled: true }
   }
   const audited = auditRows(entries(), {})
-  assert.equal(audited.length, 1)
-  assert.equal(audited[0].disabled, true)
-  assert.equal(audited[0].reason, 'disabled_by_host')
+  assert.deepEqual(audited, [])
+  const matched = auditRows(entries(), { issues: [{ name: '@deepseek-ai/dsh-tools', requirements: { dsh: '0.1.0' } }] })
+  assert.equal(matched[0].reason, 'incompatible_requirements')
 })
 
 test('compatSnapshot: combines the runtime, the audit and the rows', async (t) => {
@@ -382,9 +385,7 @@ test('compatSnapshot: combines the runtime, the audit and the rows', async (t) =
   assert.equal(snapshot.ok, true)
   assert.deepEqual(snapshot.issues, [])
   assert.equal(typeof snapshot.checkedAt, 'string')
-  assert.equal(snapshot.rows.length, 1)
-  assert.equal(snapshot.rows[0].disabled, true)
-  assert.equal(snapshot.rows[0].reason, 'disabled_by_host')
+  assert.deepEqual(snapshot.rows, [])
   // A restart is not the first remedy: reload re-runs the host preflight.
   assert.equal(snapshot.reloadFirst, true)
   assert.match(snapshot.advice, /POST \/rea-powerpack\/reload/)
@@ -643,3 +644,50 @@ test('compatSnapshot: the blocking advice carries the exact grant command', asyn
   assert.match(snapshot.advice, /exact/);
   assert.equal(snapshot.exemptions.rewritable, true);
 });
+
+// Issue #2: use the reported versions in a disposable profile; no registry calls.
+test('compatSnapshot: preset disabled rows and third-party exemptions do not invent fixes', async (t) => {
+  const runtime = '0.4.0-rc.1'
+  const profile = await tempDir(t)
+  const versions = { 'dsh-bili-watch': '0.4.24', 'dsh-scout': '0.9.6' }
+  await writePackage(profile, null, versions)
+  for (const [name, version] of Object.entries(versions)) {
+    await writePackage(profile, { name, version, engines: { dsh: '<0.4.0-0' } })
+  }
+  await writeJson(join(profile, 'compatibility.json'), Object.fromEntries(
+    Object.entries(versions).map(([name, version]) => [name + '@' + version, [runtime]]),
+  ))
+  const rows = [
+    { id: 'preset-bash', options: { name: '@deepseek-ai/dsh-tool-bash', disabled: true } },
+    { id: 'preset-other', name: '@deepseek-ai/dsh-market', disabled: true },
+    { id: 'scout', options: { name: 'dsh-scout', disabled: false } },
+  ]
+  const snapshot = await compatSnapshot({}, profile, { runtimeVersion: runtime, rows })
+  assert.equal(snapshot.ok, true)
+  assert.equal(snapshot.exempted, 2)
+  assert.equal(snapshot.blocking, 0)
+  assert.deepEqual(snapshot.issues.map(({ name, remedy, exempted }) => ({ name, remedy, exempted })),
+    Object.keys(versions).map(name => ({ name, remedy: null, exempted: true })))
+  assert.equal(snapshot.rows.length, 1)
+  assert.equal(snapshot.rows[0].reason, 'requirements_unmet')
+  assert.doesNotMatch(snapshot.advice, /apply each remedy|dsh-scout@0\.4\.0-rc\.1|dsh-bili-watch@0\.4\.0-rc\.1/)
+  assert.match(snapshot.advice, /upstream/i)
+
+  // Revoke one exemption, not the underlying mismatch. The official version-aligned
+  // package still gets its existing remedy; independent packages never do.
+  await writeJson(join(profile, 'compatibility.json'), { 'dsh-bili-watch@0.4.24': [runtime] })
+  await writePackage(profile, null, { ...versions, '@deepseek-ai/dsh-mcp-client': '0.3.0-rc.5' })
+  await writePackage(profile, {
+    name: '@deepseek-ai/dsh-mcp-client', version: '0.3.0-rc.5', peerDependencies: { '@deepseek-ai/dsh': '0.3.0-rc.5' },
+  })
+  rows[2].options.disabled = true
+  const mixed = await compatSnapshot({}, profile, { runtimeVersion: runtime, rows })
+  assert.equal(mixed.ok, false)
+  assert.equal(mixed.exempted, 1)
+  assert.equal(mixed.blocking, 2)
+  assert.equal(mixed.issues.find(i => i.name === 'dsh-scout').remedy, null)
+  assert.match(mixed.issues.find(i => i.name === '@deepseek-ai/dsh-mcp-client').remedy, /@deepseek-ai\/dsh-mcp-client@0\.4\.0-rc\.1/)
+  assert.equal(mixed.rows[0].reason, 'incompatible_requirements')
+  assert.doesNotMatch(mixed.advice, /Upgrade each listed package to|apply each remedy/)
+  assert.match(mixed.advice, /dsh plugin allow-version dsh-scout@0\.9\.6 --dsh-version 0\.4\.0-rc\.1 --accept-risk/)
+})

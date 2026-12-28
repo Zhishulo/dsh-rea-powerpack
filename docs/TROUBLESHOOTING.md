@@ -17,8 +17,8 @@ MCP 行）禁用，而不是让它加载失败。典型情形：DSH 升了，但
 
 **先定位（30 秒）**：
 
-1. 卡片顶部会有一条红色横幅「MCP 未挂载：DSH 版本不匹配」，逐条列出包名、当前版本、
-   需要的版本，并把**修复命令**放在一键复制按钮旁边；
+1. 卡片顶部的红色「DSH 插件兼容性检查」横幅列出实际不匹配的包、当前版本、
+   需要的版本；仅对与宿主同版本的官方包提供**修复命令**。MCP 是否被禁用以其实际行状态为准；
 2. 或者直接问宿主（端口换成你实际的 GUI 端口；PowerShell 里要用 `curl.exe`，
    `curl` 是 `Invoke-WebRequest` 的别名）：
 
@@ -27,12 +27,13 @@ MCP 行）禁用，而不是让它加载失败。典型情形：DSH 升了，但
    ```
 
    看 `runtime`（当前 DSH 版本）、`issues[]`（不兼容的依赖）与 `rows[]`（被 Loader 禁用的行，
-   `disabled: true`）；`reason` 为 `incompatible_requirements` 表示能解释，
-   `disabled_by_host` 表示宿主禁用但清单里找不到对应的不兼容依赖；
+   `disabled: true` 且有对应 manifest 不兼容项）；`reason` 为
+   `incompatible_requirements` 表示禁用且有对应不兼容项，`requirements_unmet` 表示启用但仍有不兼容项。
+   预设、平台裁剪或手动禁用且没有对应 issue 的行不进入兼容诊断；
 3. `GET /rea-powerpack/state` 的 `compat` 字段是同一份快照。旧宿主没有这个字段，卡片不会
    显示横幅，也不会因此报错。
 
-**修复**：把 profile 里所有 `@deepseek-ai/dsh-*` 依赖升到**与当前运行时完全相同**的版本。
+**修复**：仅将诊断中需要对齐的官方 `@deepseek-ai/dsh-*` 依赖升到**与当前运行时完全相同**的版本。
 在 profile 目录里执行（`%USERPROFILE%\.dsh\profiles\<profile>`）：
 
 ```powershell
@@ -53,12 +54,14 @@ pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDA
   `No matching version found`（例如 0.3 时期解析尚未发布的 `0.3.0` 稳定版）。`0.2.2` 起，卡片与 `/compat` 生成的
   `issues[].remedy` 已自带这个参数；旧版 remedy 若缺少它，请按上面的命令补上。
 - 版本号写**精确版本**（`--save-exact`），不要 `^`、不要 `latest`：预检比的是精确版本。
-  实际要升哪些包，以横幅或 `/compat` 的 `issues[].name` 为准；上例是三个常见依赖，
-   版本号一律取 `/compat` 里的 `runtime`（示例是 `0.4.0-rc.1`）。`0.4.0-rc.1` 在 npm 上位于
+  实际要升哪些官方包，以横幅或 `/compat` 中提供命令的 `issues[]` 为准；上例是三个常见依赖，
+   官方包版本号取 `/compat` 里的 `runtime`（示例是 `0.4.0-rc.1`）。`0.4.0-rc.1` 在 npm 上位于
    `next` tag，必须写精确版本，不要用 `latest`。
 - **第三方 bundle 也要兼容 0.4**：dshmarket、dsh-chat-import 等带 DSH 兼容声明的 bundle 旧版会在
   预检阶段被整包跳过（例如 `dshmarket@1.88.1`、`dsh-chat-import@0.26.10`），请升到兼容版本
-  （实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0`）。
+  （实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0`）。第三方包的版本独立于 DSH；
+  `issues[].remedy: null` 表示本次审计没有核实兼容版本，不代表上游一定没有发布。
+  请查上游兼容声明；已豁免的包在接受风险的前提下可以暂时保留精确豁免，等待适配。
 - 命令不硬编码 registry，pnpm 会沿用 profile 目录下 `.npmrc` 的配置（例如本机指向镜像）；
   若临时改用其它 registry，先确认该 prerelease 已同步，否则会得到 404。
 - 不要只升 `dsh-mcp-client` 而留下同版本组的其它依赖：混版本同样会被预检拦下。
@@ -94,7 +97,7 @@ curl.exe -s "http://127.0.0.1:54329/rea-powerpack/state"
 - `blocking`（= `issues` − `exempted`）：**真正**会导致行被禁用/工具消失的条数。
 
 所以判断标准不是「有没有 issue」而是 **`blocking` 是否为 0**（对应 `compat.ok`）：`ok: true`
-且 `exempted > 0` 时卡片显示**琥珀色**提示「MCP 已挂载：存在已豁免的版本不匹配」，
+且 `exempted > 0` 时卡片显示**琥珀色**提示「存在已豁免的版本不匹配」，
 而不是红色故障横幅——此时工具是好的，只是还欠一次升级。`compatibility.json` 写法（键必须
 是精确 `package@version`，值是精确运行时版本数组）：
 
@@ -106,7 +109,7 @@ curl.exe -s "http://127.0.0.1:54329/rea-powerpack/state"
 
 注意：豁免是「精确 `package@version` + 精确运行时版本」的二元组，DSH 一升级运行时变了，
 旧豁免**立即失效**，不要指望它跨版本兜底；它适合临时验证，不适合当长期修复。更推荐直接
-按上面的 remedy 把依赖升到运行时版本。需要放行时优先用 CLI 写入，格式由宿主校验：
+在有兼容版本时按各包的兼容声明升级。需要放行时优先用 CLI 写入，格式由宿主校验：
 
 ```powershell
 # 参数必须是精确的 包@版本 与 精确的 DSH 版本；--accept-risk 不能省
@@ -126,9 +129,8 @@ dsh plugin revoke-version <包@版本>
 它不替代 pnpm、不写 `node_modules`、也不绕过预检。这样无论你用哪个 registry、哪个 pnpm store、
 装在哪台机器上，命令都可以人工复核后再执行。
 
-**如果横幅说 `disabled_by_host`、但没有列出不兼容项**：说明 Loader 禁用了行，而插件清单里
-找不到能解释它的依赖。先按上面的通用步骤把所有 `@deepseek-ai/dsh-*` 对齐到运行时版本；
-仍然不行就带上 `/compat` 输出与 `logs/powerpack.log` 开 issue。
+**如果 MCP 行被禁用，但没有列出不兼容项**：原因尚未确定。检查 Loader 配置、预设与宿主日志；
+不要仅因 disabled 标记批量重装依赖。仍然不行就带上 `/compat` 输出与 `logs/powerpack.log` 开 issue。
 
 ## 1. 三个入口
 

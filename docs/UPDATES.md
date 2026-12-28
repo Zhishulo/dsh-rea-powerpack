@@ -160,10 +160,10 @@ DSH 运行时升级后，插件写进 profile 的两行（`dsh-rea-powerpack` �
 1. **看兼容快照**：卡片顶部的红色横幅，或
    `curl.exe -s "http://127.0.0.1:54329/rea-powerpack/compat"`。判断依据是 `blocking`
    （= `issues` − `exempted`）是否为 0，不是「有没有 issue」：`blocking: 0` 就继续；
-   `blocking > 0` 时按 `issues[]` 逐条处理（`rows[]` 列出被 Loader 禁用的行）。
+   `blocking > 0` 时按 `issues[]` 逐条处理（`rows[]` 中有对应不兼容项的禁用行才有诊断意义；没有匹配 issue 的预设禁用行不列出）。
    DSH 0.2.2-rc.5 起，`compatibility.json` 里已豁免的条目不阻断加载，卡片会显示**琥珀色**
    「已豁免」提示而不是红色故障横幅——工具可用，但升级仍然要做。
-2. **对齐 profile 依赖**：在 `%USERPROFILE%\.dsh\profiles\<profile>` 里，把每个
+2. **对齐 profile 依赖**：在 `%USERPROFILE%\.dsh\profiles\<profile>` 里，把诊断中需对齐的官方
    `@deepseek-ai/dsh-*` 升到与 `runtime` 完全相同的精确版本，**`--store-dir` 必须带**：
 
    ```powershell
@@ -179,7 +179,8 @@ DSH 运行时升级后，插件写进 profile 的两行（`dsh-rea-powerpack` �
     `/compat` 的 `runtime`；只安装 profile 中存在的旧包即可。带 DSH 兼容声明的第三方 bundle
     （如 `dshmarket`、`dsh-chat-import`）也要升到兼容 0.4 的版本，否则整个 bundle 会被预检跳过
     （实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0` 可用）。
-    命令不硬编码 registry，默认沿用 profile 的 `.npmrc`；`0.2.2` 起 `issues[].remedy` 与这里的命令一致。
+    命令不硬编码 registry，默认沿用 profile 的 `.npmrc`。第三方包不套用 DSH 版本号；
+    `issues[].remedy: null` 表示尚未核实可用兼容版本，请查上游声明；已精确豁免的包可以在接受风险时等待适配。
 3. **热恢复并复验**：先试 `curl.exe -s -X POST "http://127.0.0.1:54329/rea-powerpack/reload"`，
    `ok: true` 且 `mode: "hot"` 就不必退出 DSH；返回 `restart-required` 或仍看不到工具时再重启
    （预检在 boot 阶段跑）。之后确认 `/state` 里 `mcp.present: true`、`mcp.disabled: false`、

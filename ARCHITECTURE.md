@@ -76,7 +76,7 @@ preflight_failed rollback_failed reload_failed pin_conflict rea_missing
 | POST | `/engines/import` | `{path, id?}` | `{ ok, engine:EngineStatus }`（`path` 可为引擎根目录或引擎文件；可传 `id` 强制引擎；自动匹配歧义/无法匹配时报错） |
 | POST | `/engines/import/clear` | `{id}` | `{ ok, cleared:boolean, engine:EngineStatus }`（仅删除手动记录并立即重新自动探测；非手动记录返回 `cleared:false` 且不改动） |
 | GET | `/doctor` | — | `{ at, serverVersion, toolCount, availableGroups, totalGroups, binarySessionDetail:'complete'|'summary', gaps:[{reason,remedy,count,tools[],surface}], compatOk:boolean, compatExempted:number, compatBlocking:number, compatExemptions:number, compatRewritable:boolean }`（`compatOk` 只告警，不参与 fatal 判定；`compatBlocking` 才是真正被拦下的条数；`compatRewritable=false` 表示宿主拒绝了 `compatibility.json` 的一部分，必须手工修） |
-| GET | `/compat` | — | `{ version, runtime, runtimeSource, ok, issues:[{name,version,requirements,remedy,exempted}], exempted, blocking, exemptions:{file,present,count,warnings}, checkedAt, dependencies, reloadFirst, advice, rows:[{id,name,version,disabled,reason,requirements}] }`（审计自身失败时降级为 `ok:null` + `error.code/message`，不 500） |
+| GET | `/compat` | — | `{ version, runtime, runtimeSource, ok, issues:[{name,version,requirements,remedy,exempted}], exempted, blocking, exemptions:{file,present,count,warnings}, checkedAt, dependencies, reloadFirst, advice, rows:[{id,name,version,disabled,reason,requirements}] }`（审计自身失败时降级为 `ok:null` + `error.code/message`，不 500；`remedy` 为官方同版本包的命令或 `null`（未核实）；无匹配 issue 的 disabled 行不计入兼容诊断，实际 MCP 状态独立报告） |
 | POST | `/reload` | — | `{ ok, mode, reason?, restoredPatch:boolean }` |
 | POST | `/import-pin` | `{path?}` | `{ ok, pin }` |
 | GET | `/report` | — | `text/markdown; charset=utf-8` 诊断报告（含 `## DSH compatibility` 段；MCP 行被禁用时写明 reason/requirements） |

@@ -810,3 +810,54 @@ test('client bundle: new controls stay on the supported hook and test-id set', f
     assert.ok(source.includes(marker), 'the bundle exposes data-testid marker ' + marker);
   }
 });
+
+test('client bundle: issue #2 shows only real, exempted mismatches and no fabricated commands', async function () {
+  const state = stateFixture();
+  state.compat = {
+    runtime: '0.4.0-rc.1', ok: true, exempted: 2, blocking: 0,
+    issues: [
+      { name: 'dsh-bili-watch', version: '0.4.24', requirements: { dsh: '<0.4.0-0' }, remedy: null, exempted: true },
+      { name: 'dsh-scout', version: '0.9.6', requirements: { dsh: '<0.4.0-0' }, remedy: null, exempted: true },
+    ],
+    // Even older snapshots containing unmatched disabled rows must not invent a conflict.
+    rows: [{ id: 'preset', name: '@deepseek-ai/dsh-tool-bash', disabled: true, reason: 'disabled_by_host' }],
+  };
+  const loaded = loadBundle({ state: () => state });
+  const tab = loaded.seat.component({});
+  loaded.react.renderComponent(tab.type, tab.props);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const view = loaded.react.renderComponent(tab.type, tab.props);
+  const text = textOf(loaded.react, view.rendered);
+  assert.match(text, /dsh-bili-watch@0\.4\.24/);
+  assert.match(text, /dsh-scout@0\.9\.6/);
+  assert.match(text, /已豁免/);
+  assert.match(text, /上游/);
+  assert.doesNotMatch(text, /@deepseek-ai\/dsh-tool-bash|已禁用 · 版本不匹配|已被预检禁用|复制修复命令|所有 @deepseek-ai\/dsh-/);
+});
+
+
+test('client bundle: only host-aligned remedy is offered when another mismatch is exempted', async function () {
+  const state = stateFixture();
+  const command = 'pnpm add --save-exact --config.auto-install-peers=false @deepseek-ai/dsh-mcp-client@0.4.0-rc.1';
+  state.compat = {
+    runtime: '0.4.0-rc.1', ok: false, exempted: 1, blocking: 1,
+    issues: [
+      { name: '@deepseek-ai/dsh-mcp-client', version: '0.3.0-rc.5', requirements: { dsh: '0.3.0-rc.5' }, remedy: command },
+      { name: 'dsh-scout', version: '0.9.6', requirements: { dsh: '<0.4.0-0' }, remedy: null, exempted: true },
+    ],
+    rows: [
+      { id: 'rea-powerpack-mcp', name: '@deepseek-ai/dsh-mcp-client', disabled: true, reason: 'incompatible_requirements' },
+      { id: 'preset', name: '@deepseek-ai/dsh-tool-bash', disabled: true, reason: 'disabled_by_host' },
+    ],
+  };
+  state.mcp.disabled = true;
+  const loaded = loadBundle({ state: () => state });
+  const { view } = await mountPage(loaded);
+  const text = textOf(loaded.react, view);
+  assert.ok(text.includes(command));
+  assert.match(text, /已禁用 · 版本不匹配/);
+  assert.match(text, /已豁免/);
+  assert.match(text, /MCP 行 rea-powerpack-mcp 当前被禁用/);
+  assert.match(text, /复制修复命令/);
+  assert.doesNotMatch(text, /@deepseek-ai\/dsh-tool-bash|dsh-scout@0\.4\.0-rc\.1/);
+});

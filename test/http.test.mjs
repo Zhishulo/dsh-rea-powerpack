@@ -657,3 +657,59 @@ test('http: POST /settings validates engineRoot and /state reports the effective
     engineRootConfigured: false,
   });
 });
+
+
+test('http: issue #2 preserves true exemptions, hides preset rows and reports actual MCP status', { skip: missing }, async (t) => {
+  const runtime = '0.4.0-rc.1';
+  const rows = [
+    { id: 'preset-bash', options: { name: '@deepseek-ai/dsh-tool-bash', disabled: true } },
+    { id: 'rea-powerpack-mcp', options: { name: '@deepseek-ai/dsh-mcp-client', config: { serverName: 'rea' } }, fiber: {} },
+  ];
+  const { home, registration } = await boot(t, { loader: { entries: () => rows } });
+  const profile = join(home, 'profiles', 'desktop');
+  const resources = join(home, 'resources');
+  const runtimeDir = join(resources, 'app.asar', 'dsh');
+  await mkdir(runtimeDir, { recursive: true });
+  await writeFile(join(runtimeDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: runtime }));
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+  Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(process, 'resourcesPath', descriptor);
+    else delete process.resourcesPath;
+  });
+  const dependencies = { 'dsh-bili-watch': '0.4.24', 'dsh-scout': '0.9.6' };
+  for (const [name, version] of Object.entries(dependencies)) {
+    const directory = join(profile, 'node_modules', name);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ name, version, engines: { dsh: '<0.4.0-0' } }));
+  }
+  await writeFile(join(profile, 'package.json'), JSON.stringify({ dependencies }));
+  await writeFile(join(profile, 'compatibility.json'), JSON.stringify({
+    'dsh-bili-watch@0.4.24': [runtime], 'dsh-scout@0.9.6': [runtime],
+  }));
+  const compat = await call(registration, 'GET', '/rea-powerpack/compat');
+  assert.equal(compat.statusCode, 200);
+  const body = compat.json;
+  assert.equal(body.ok, true);
+  assert.equal(body.exempted, 2);
+  assert.equal(body.blocking, 0);
+  assert.equal(body.rows.some(row => row.id === 'preset-bash'), false);
+  assert.ok(body.issues.every(issue => issue.remedy === null));
+  assert.doesNotMatch(body.advice, /apply each remedy/);
+  const state = await call(registration, 'GET', '/rea-powerpack/state');
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(state.json.compat.issues, body.issues);
+  assert.equal(state.json.mcp.disabled, false);
+  const report = await call(registration, 'GET', '/rea-powerpack/report');
+  assert.equal(report.statusCode, 200);
+  assert.match(report.body, /dsh-bili-watch 0\.4\.24.*exempted.*check upstream/);
+  assert.match(report.body, /dsh-scout 0\.9\.6.*exempted.*check upstream/);
+  assert.doesNotMatch(report.body, /preset-bash|dsh-bili-watch@0\.4\.0-rc\.1|dsh-scout@0\.4\.0-rc\.1/);
+
+  rows[1].options.disabled = true;
+  const disabledState = await call(registration, 'GET', '/rea-powerpack/state');
+  assert.equal(disabledState.json.mcp.disabled, true);
+  assert.equal(disabledState.json.compat.ok, true);
+  const disabledReport = await call(registration, 'GET', '/rea-powerpack/report');
+  assert.match(disabledReport.body, /mcp row disabled: cause unknown/);
+});
