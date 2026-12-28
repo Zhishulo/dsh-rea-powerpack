@@ -268,6 +268,11 @@ function loadBundle(options) {
       },
     },
     locale: {
+      // Real DSH's locale service exposes active. Do not depend on the runner's
+      // navigator.language (GitHub Actions defaults to English).
+      getLocale: function getLocale() {
+        return { active: opts.locale || 'zh-CN' };
+      },
       register: function register(namespace, dict) {
         locales.push({ namespace: namespace, dict: dict });
         return { dispose: function dispose() {} };
@@ -860,4 +865,21 @@ test('client bundle: only host-aligned remedy is offered when another mismatch i
   assert.match(text, /MCP 行 rea-powerpack-mcp 当前被禁用/);
   assert.match(text, /复制修复命令/);
   assert.doesNotMatch(text, /@deepseek-ai\/dsh-tool-bash|dsh-scout@0\.4\.0-rc\.1/);
+});
+
+
+test('client bundle: English compatibility fallback also omits unverified commands', async function () {
+  const state = stateFixture();
+  state.compat = {
+    runtime: '0.4.0-rc.1', ok: true, exempted: 1, blocking: 0,
+    issues: [{ name: 'dsh-scout', version: '0.9.6', requirements: { dsh: '<0.4.0-0' }, remedy: null, exempted: true }],
+    rows: [{ id: 'preset', name: '@deepseek-ai/dsh-tool-bash', disabled: true, reason: 'disabled_by_host' }],
+  };
+  const loaded = loadBundle({ state: () => state, locale: 'en-US' });
+  const { view } = await mountPage(loaded);
+  const text = textOf(loaded.react, view);
+  assert.match(text, /Version mismatches are exempted/);
+  assert.match(text, /dsh-scout@0\.9\.6/);
+  assert.match(text, /No compatible release has been verified/);
+  assert.doesNotMatch(text, /Copy fix|disabled by preflight|@deepseek-ai\/dsh-tool-bash/);
 });

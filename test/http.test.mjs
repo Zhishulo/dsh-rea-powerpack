@@ -1,3 +1,4 @@
+import { useWindowsCatalog } from './windows-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -437,6 +438,7 @@ function cleanEngineEnv(t) {
 }
 
 test('http: POST /engines/import registers a manual path and /engines/import/clear restores the automatic path', { skip: missing }, async (t) => {
+  useWindowsCatalog(t);
   cleanEngineEnv(t);
   const { home, registration } = await boot(t);
   const tools = join(home, 'tools');
@@ -534,6 +536,7 @@ test('http: POST /engines/import registers a manual path and /engines/import/cle
 });
 
 test('http: manual import errors map to coded 400s and uninstall/install protect manual paths', { skip: missing }, async (t) => {
+  useWindowsCatalog(t);
   cleanEngineEnv(t);
   const { home, registration } = await boot(t);
   const post = (route, body) => call(registration, 'POST', '/rea-powerpack' + route, { body: JSON.stringify(body) });
@@ -599,6 +602,7 @@ test('http: manual import errors map to coded 400s and uninstall/install protect
 });
 
 test('http: POST /settings validates engineRoot and /state reports the effective root', { skip: missing }, async (t) => {
+  useWindowsCatalog(t);
   cleanEngineEnv(t);
   const { home, registration } = await boot(t);
   const setSettings = (body) => call(registration, 'POST', '/rea-powerpack/settings', { body: JSON.stringify(body) });

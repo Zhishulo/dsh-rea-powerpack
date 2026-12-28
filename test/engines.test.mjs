@@ -1,3 +1,4 @@
+import { useWindowsCatalog } from './windows-fixture.mjs';
 // State-file and environment tests. Every path lives under os.tmpdir(); the
 // real profile and the user's home are never touched, and no child process is
 // started.
@@ -624,7 +625,8 @@ test('verifyAll: probe-less engines persist verified records and composeEnv expo
   });
 });
 
-test('importEngine: JADX imports are validated, recorded as manual and resolved from files, folders or auto-detection', async function () {
+test('importEngine: JADX imports are validated, recorded as manual and resolved from files, folders or auto-detection', async function (t) {
+  useWindowsCatalog(t);
   await withCleanEnv(async function () {
     await withHome(async function (home) {
       await fakeJava(home);
@@ -702,7 +704,8 @@ test('importEngine: JADX imports are validated, recorded as manual and resolved 
   });
 });
 
-test('importEngine: directory engines resolve root, marker child and parent folders; ambiguity and mismatches are rejected', async function () {
+test('importEngine: directory engines resolve root, marker child and parent folders; ambiguity and mismatches are rejected', async function (t) {
+  useWindowsCatalog(t);
   await withCleanEnv(async function () {
     await withHome(async function (home) {
       await fakeJava(home);
@@ -765,7 +768,8 @@ test('importEngine: directory engines resolve root, marker child and parent fold
   });
 });
 
-test('clearImportedEngine: manual paths are dropped; clear restores automatic detection or reports no change', async function () {
+test('clearImportedEngine: manual paths are dropped; clear restores automatic detection or reports no change', async function (t) {
+  useWindowsCatalog(t);
   await withCleanEnv(async function () {
     await withHome(async function (home) {
       await fakeJava(home);
@@ -819,7 +823,8 @@ test('clearImportedEngine: manual paths are dropped; clear restores automatic de
   });
 });
 
-test('importEngine: probe engines record the probe version; a failed probe stays manual and is never exported', async function () {
+test('importEngine: probe engines record the probe version; a failed probe stays manual and is never exported', async function (t) {
+  useWindowsCatalog(t);
   await withCleanEnv(async function () {
     await withHome(async function (home) {
       const root = path.join(home, 'engines');
@@ -874,7 +879,8 @@ test('importEngine: probe engines record the probe version; a failed probe stays
   });
 });
 
-test('uninstallEngine and installEngine refuse manual paths; clear probes an existing automatic copy', async function () {
+test('uninstallEngine and installEngine refuse manual paths; clear probes an existing automatic copy', async function (t) {
+  useWindowsCatalog(t);
   await withCleanEnv(async function () {
     await withHome(async function (home) {
       const root = path.join(home, 'engines');
@@ -956,7 +962,8 @@ test('uninstallEngine and installEngine refuse manual paths; clear probes an exi
   });
 });
 
-test('clearImportedEngine leaves non-manual records alone; uninstall refuses paths outside the managed root', async function () {
+test('clearImportedEngine leaves non-manual records alone; uninstall refuses paths outside the managed root', async function (t) {
+  useWindowsCatalog(t);
   await withCleanEnv(async function () {
     await withHome(async function (home) {
       const root = path.join(home, 'engines');
