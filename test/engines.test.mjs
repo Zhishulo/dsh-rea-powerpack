@@ -1011,3 +1011,48 @@ test('clearImportedEngine leaves non-manual records alone; uninstall refuses pat
     });
   });
 });
+
+// ------------------------------------------------ install path regressions --
+// Both defects were found by running a real install: an engine that declares an
+// installer but no probe could never be installed, and a zip engine whose
+// `binary` sits beside `install` (rather than inside it) was recorded one
+// directory too high. Download and extraction are injectable, so these run
+// without the network or a real archive.
+
+test('installEngine verifies a probe-less engine by presence instead of failing with no_probe', async function () {
+  const home = await tempHome();
+  await fakeJava(home);
+  // jadx declares an installer and no probe: no side-effect-free version check
+  // exists for a bare jar, so runProbe answered no_probe and every install threw.
+  const download = async function download(url, target) {
+    await touch(target, 'JAR');
+    return { bytes: 3, sha256: null };
+  };
+  const installed = await installEngine(home, {}, 'jadx', null, { download, exec: adbPass });
+  assert.equal(installed.ok, true, 'a probe-less engine must be installable');
+  assert.equal(installed.engine.status, 'ok');
+  const stored = (await readManifest(home)).engines.find((item) => item.id === 'jadx');
+  assert.equal(stored.verified, true, 'presence plus the recorded digest is the verification rule');
+  assert.equal(stored.path, path.join(home, 'engines', 'jadx', 'jadx-headless-mcp-0.7.1-all.jar'));
+});
+
+test('installEngine records a zip engine under spec.binary, matching managedPath', async function () {
+  const home = await tempHome();
+  // adb declares `binary` beside `install`; reading only install.binary recorded
+  // the archive root, so the probe and REA_ADB_PATH pointed at a missing file.
+  const download = async function download() {
+    return { bytes: 0, sha256: null };
+  };
+  const extract = async function extract(archive, unpacked) {
+    await touch(path.join(unpacked, 'platform-tools', 'adb.exe'), 'MZ');
+    return { ok: true, tool: 'tar' };
+  };
+  const installed = await installEngine(home, {}, 'adb', null, { download, extract, exec: adbPass });
+  assert.equal(installed.ok, true);
+  assert.equal(
+    installed.engine.path,
+    path.join(home, 'engines', 'platform-tools', 'adb.exe'),
+    'the record points at the executable directory spec.binary names',
+  );
+  assert.equal((await composeEnv(home, {}, 'win32')).env.REA_ADB_PATH, path.join(home, 'engines', 'platform-tools', 'adb.exe'));
+});
