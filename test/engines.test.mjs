@@ -1096,7 +1096,7 @@ test('installEngine probes with the composed engine environment, not the ambient
   }
 });
 
-test('importEngine accepts a POSIX engine that carries no file extension', async function () {
+test('importEngine accepts a POSIX engine that carries no file extension', { skip: process.platform === 'win32' }, async function () {
   const home = await tempHome();
   const directory = await tempHome();
   const binary = path.join(directory, 'wakaru');
@@ -1107,7 +1107,7 @@ test('importEngine accepts a POSIX engine that carries no file extension', async
   assert.equal(imported.engine.path, binary);
 });
 
-test('importEngine still rejects a bare file that is not executable', async function () {
+test('importEngine still rejects a bare file that is not executable', { skip: process.platform === 'win32' }, async function () {
   const home = await tempHome();
   const directory = await tempHome();
   const binary = path.join(directory, 'wakaru');
@@ -1120,7 +1120,7 @@ test('importEngine still rejects a bare file that is not executable', async func
   );
 });
 
-test('importEngine finds a bare executable inside a directory on POSIX', async function () {
+test('importEngine finds a bare executable inside a directory on POSIX', { skip: process.platform === 'win32' }, async function () {
   const home = await tempHome();
   const directory = await tempHome();
   const binary = path.join(directory, 'bin', 'wakaru');
@@ -1129,4 +1129,17 @@ test('importEngine finds a bare executable inside a directory on POSIX', async f
   const imported = await importEngine(home, {}, { id: 'wakaru', path: directory }, {});
   assert.equal(imported.ok, true);
   assert.equal(imported.engine.path, binary, 'the scan resolves a bare executable one level down');
+});
+
+// Wakaru is deliberately not offered on Windows; don't make the POSIX test
+// skip appear to have verified that host-specific rejection.
+test('importEngine preserves the Windows host restriction on Wakaru', { skip: process.platform !== 'win32' }, async function () {
+  await withHome(async function (home) {
+    const binary = await touch(path.join(home, 'wakaru.exe'), 'MZ');
+    await assert.rejects(
+      () => importEngine(home, {}, { id: 'wakaru', path: binary }, {}),
+      /not supported on this host/,
+    );
+    assert.equal((await readManifest(home)).engines.some((item) => item.id === 'wakaru'), false);
+  });
 });
