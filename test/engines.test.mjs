@@ -1011,3 +1011,135 @@ test('clearImportedEngine leaves non-manual records alone; uninstall refuses pat
     });
   });
 });
+
+// ------------------------------------------------ install path regressions --
+// Both defects were found by running a real install: an engine that declares an
+// installer but no probe could never be installed, and a zip engine whose
+// `binary` sits beside `install` (rather than inside it) was recorded one
+// directory too high. Download and extraction are injectable, so these run
+// without the network or a real archive.
+
+test('installEngine verifies a probe-less engine by presence instead of failing with no_probe', async function () {
+  const home = await tempHome();
+  await fakeJava(home);
+  // jadx declares an installer and no probe: no side-effect-free version check
+  // exists for a bare jar, so runProbe answered no_probe and every install threw.
+  const download = async function download(url, target) {
+    await touch(target, 'JAR');
+    return { bytes: 3, sha256: null };
+  };
+  const installed = await installEngine(home, {}, 'jadx', null, { download, exec: adbPass });
+  assert.equal(installed.ok, true, 'a probe-less engine must be installable');
+  assert.equal(installed.engine.status, 'ok');
+  const stored = (await readManifest(home)).engines.find((item) => item.id === 'jadx');
+  assert.equal(stored.verified, true, 'presence plus the recorded digest is the verification rule');
+  assert.equal(stored.path, path.join(home, 'engines', 'jadx', 'jadx-headless-mcp-0.7.1-all.jar'));
+});
+
+test('installEngine records a zip engine under spec.binary, matching managedPath', async function () {
+  const home = await tempHome();
+  // adb declares `binary` beside `install`; reading only install.binary recorded
+  // the archive root, so the probe and REA_ADB_PATH pointed at a missing file.
+  const download = async function download() {
+    return { bytes: 0, sha256: null };
+  };
+  const extract = async function extract(archive, unpacked) {
+    await touch(path.join(unpacked, 'platform-tools', 'adb.exe'), 'MZ');
+    return { ok: true, tool: 'tar' };
+  };
+  const installed = await installEngine(home, {}, 'adb', null, { download, extract, exec: adbPass });
+  assert.equal(installed.ok, true);
+  assert.equal(
+    installed.engine.path,
+    path.join(home, 'engines', 'platform-tools', 'adb.exe'),
+    'the record points at the executable directory spec.binary names',
+  );
+  assert.equal((await composeEnv(home, {}, 'win32')).env.REA_ADB_PATH, path.join(home, 'engines', 'platform-tools', 'adb.exe'));
+});
+
+// ------------------------------------------- portability regressions --
+// Found by running the real import and install paths on Linux: a POSIX engine
+// carries no file extension, and an engine that reads another engine's variable
+// cannot verify against the ambient environment.
+
+test('installEngine probes with the composed engine environment, not the ambient one', async function () {
+  const home = await tempHome();
+  const jdk = await fakeJava(home);
+  const javac = async function javac() {
+    return { stdout: 'javac 25.0.1\n', stderr: '' };
+  };
+  await importEngine(home, {}, { id: 'java', path: jdk }, { exec: javac });
+  // Drop the ambient variable so only the manifest can supply it: apktool's
+  // launcher reads JAVA_HOME, and a plugin-managed JDK is never exported to the
+  // harness process.
+  const saved = process.env.JAVA_HOME;
+  delete process.env.JAVA_HOME;
+  try {
+    let probeEnv = null;
+    const exec = async function exec(command, args, options) {
+      probeEnv = options && options.env ? options.env : null;
+      return { stdout: 'Android Debug Bridge version 1.0.41\n', stderr: '' };
+    };
+    const download = async function download() {
+      return { bytes: 0, sha256: null };
+    };
+    const extract = async function extract(archive, unpacked) {
+      await touch(path.join(unpacked, 'platform-tools', 'adb.exe'), 'MZ');
+      return { ok: true, tool: 'tar' };
+    };
+    await installEngine(home, {}, 'adb', null, { download, extract, exec });
+    assert.ok(probeEnv, 'the probe received an environment');
+    assert.equal(probeEnv.JAVA_HOME, jdk, 'the composed JAVA_HOME reached the probe');
+  } finally {
+    if (saved === undefined) delete process.env.JAVA_HOME;
+    else process.env.JAVA_HOME = saved;
+  }
+});
+
+test('importEngine accepts a POSIX engine that carries no file extension', { skip: process.platform === 'win32' }, async function () {
+  const home = await tempHome();
+  const directory = await tempHome();
+  const binary = path.join(directory, 'wakaru');
+  await touch(binary, '#!/bin/sh\n');
+  await fs.chmod(binary, 0o755);
+  const imported = await importEngine(home, {}, { id: 'wakaru', path: binary }, {});
+  assert.equal(imported.ok, true, 'a bare executable is a valid engine on POSIX');
+  assert.equal(imported.engine.path, binary);
+});
+
+test('importEngine still rejects a bare file that is not executable', { skip: process.platform === 'win32' }, async function () {
+  const home = await tempHome();
+  const directory = await tempHome();
+  const binary = path.join(directory, 'wakaru');
+  await touch(binary, 'not executable\n');
+  await fs.chmod(binary, 0o644);
+  await assert.rejects(
+    () => importEngine(home, {}, { id: 'wakaru', path: binary }, {}),
+    /expects/,
+    'a bare non-executable file is not an engine',
+  );
+});
+
+test('importEngine finds a bare executable inside a directory on POSIX', { skip: process.platform === 'win32' }, async function () {
+  const home = await tempHome();
+  const directory = await tempHome();
+  const binary = path.join(directory, 'bin', 'wakaru');
+  await touch(binary, '#!/bin/sh\n');
+  await fs.chmod(binary, 0o755);
+  const imported = await importEngine(home, {}, { id: 'wakaru', path: directory }, {});
+  assert.equal(imported.ok, true);
+  assert.equal(imported.engine.path, binary, 'the scan resolves a bare executable one level down');
+});
+
+// Wakaru is deliberately not offered on Windows; don't make the POSIX test
+// skip appear to have verified that host-specific rejection.
+test('importEngine preserves the Windows host restriction on Wakaru', { skip: process.platform !== 'win32' }, async function () {
+  await withHome(async function (home) {
+    const binary = await touch(path.join(home, 'wakaru.exe'), 'MZ');
+    await assert.rejects(
+      () => importEngine(home, {}, { id: 'wakaru', path: binary }, {}),
+      /not supported on this host/,
+    );
+    assert.equal((await readManifest(home)).engines.some((item) => item.id === 'wakaru'), false);
+  });
+});
