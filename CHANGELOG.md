@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2 — 修复托管安装与手动导入（PR #3）
+
+- 无探针的引擎（如 JADX JAR）安装后按文件存在性验证，保留下载摘要与原有 SHA-256 校验。
+- ZIP 安装记录使用 `install.binary || spec.binary`，与托管路径解析一致，修复 adb、WABT 等二进制路径。
+- 安装探针使用合成后的引擎环境，使已登记的 Java 等依赖变量可传入探针。
+- POSIX 手动导入允许具有执行权限的无后缀文件；保留 Windows 宿主限制，不代表完整 Linux/macOS 宿主支持。
+- 回归：Windows / Ubuntu × Node 22 / 24 四项 CI 全绿；每组 154 项主测试（Windows 151 通过、3 平台专用跳过；Ubuntu 153 通过、1 平台专用跳过）、17 项客户端检查、lint 通过。安装回归使用模拟下载和执行，不代表真实外部工具安装验收。
+- 感谢 [@thucnobita97](https://github.com/thucnobita97) 的 [PR #3](https://github.com/Zhishulo/dsh-rea-powerpack/pull/3)；平台测试修正保留了原贡献提交。DSH peer 范围不变。
+
 ## 0.4.1 — 修复兼容性诊断（#2）
 
 - 预设、平台或手动禁用且无对应 manifest issue 的 Loader 行不再误报为预检失败；真实的不匹配和精确豁免保持原判定。
