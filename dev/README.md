@@ -28,3 +28,33 @@ node dev/install-plugin.mjs --dry-run
 ```
 
 Baseline numbers and their reproduction recipes: [BASELINES.md](BASELINES.md).
+
+## Real host contract smoke (DSH 0.4.0-rc.2 and 0.4.1-alpha.2)
+
+Use Node 24.22.3+ (tested on 24.24.0). Install the following exact host packages
+in a disposable directory outside the real profile. Do not install them as
+runtime dependencies of Powerpack.
+
+- RC2: @deepseek-ai/dsh-app-boot@0.4.0-rc.2,
+  @deepseek-ai/cordis@4.3.0, @deepseek-ai/cordis-plugin-loader@1.3.0,
+  @deepseek-ai/cordis-plugin-include@1.3.0, @deepseek-ai/cordis-plugin-group@1.3.0,
+  @deepseek-ai/dsh-launch-environment@0.4.0-rc.2, @deepseek-ai/dsh-home-paths@0.4.0-rc.2, semver.
+- Alpha2: @deepseek-ai/dsh-app-boot@0.4.1-alpha.2,
+  @deepseek-ai/cordis@4.3.1-alpha.3, @deepseek-ai/cordis-plugin-loader@1.3.1-alpha.3,
+  @deepseek-ai/cordis-plugin-include@1.3.1-alpha.3, @deepseek-ai/cordis-plugin-group@1.3.1-alpha.3,
+  @deepseek-ai/dsh-launch-environment@0.4.1-alpha.2, @deepseek-ai/dsh-home-paths@0.4.1-alpha.2, semver.
+
+Run:
+    node dev/host-contract-smoke.mjs <isolated install dir> 0.4.1-alpha.2
+(or 0.4.0-rc.2 with its separate install directory).
+
+The smoke imports the real published app-boot preflight, Cordis and Loader and
+mounts the plugin with a local stub for webServer; uses dummy ready and pending
+MCP rows, not real REA. It checks the npm peer range, management route
+registration/disposal, hot reload readiness and patch preservation, without
+touching the user's profile. Separately, the 0.4.3 release was installed in an
+isolated complete alpha.2 Web host and the authenticated local compat/state
+endpoints were checked; no model session or external analysis engine was used.
+
+Upstream: https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.1-alpha.2
+and https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2 .

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3 — 适配 DSH 0.4.0-rc.2 / 0.4.1-alpha.2
+
+- npm latest/next 对应 DSH 0.4.0-rc.2，alpha 对应 0.4.1-alpha.2；peer 显式接受后者在普通 npm SemVer 下的精确预览版，并保留既有 0.3/0.4 兼容范围。
+- 避免已弃用的 Cordis fiber.uid 与生命周期事件误判。热重载必须等新的 fiber 实际就绪（新 API isReady；旧 Cordis ACTIVE 状态兼容），未替换、pending、failed、disposed 都不会虚报成功；保留 patch 恢复行为。
+- 上游 settings.section、webServer 注册、MCP stdio 配置/超时及版本预检契约仍适用。更新示例为 RC2，alpha 用户按实际 runtime 精确对齐已安装的官方依赖；不盲目升级第三方 bundle。
+- 真实发布包集成验收（Node 24.24.0）：DSH app-boot 0.4.0-rc.2 / 0.4.1-alpha.2，Cordis 与 Loader 各自实际版本，验证预检、npm peer、宿主管理路由注册、就绪与 pending 重载及 patch 保存；使用隔离夹具，不代表完整桌面交互或 REA 外部分析引擎实机验收。
+- Windows 隔离 DSH alpha.2 完整 CLI/Web 宿主：候选包安装成功，两条 Loader 行出现在 dump-config；登录临时本地 Web 后 GET /rea-powerpack/compat 与 /state 均 HTTP 200，runtime 0.4.1-alpha.2，compat.ok=true、blocking=0、exempted=0，MCP 行存在且未禁用。未为测试安装 REA 或其他外部分析引擎，不宣称实际工具连接/桌面 UI 已通过。
+- 新增五项回归，保留现有引擎与兼容诊断规则。
+
 ## 0.4.2 — 修复托管安装与手动导入（PR #3）
 
 - 无探针的引擎（如 JADX JAR）安装后按文件存在性验证，保留下载摘要与原有 SHA-256 校验。

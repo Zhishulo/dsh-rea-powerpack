@@ -12,7 +12,7 @@ Ghidra、JADX、WABT、frida 这些引擎得在这台机器上真的能跑。
 [![dsh market](https://img.shields.io/badge/dsh%20market-listed-2ea44f.svg)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Zhishulo__dsh-rea-powerpack.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](package.json)
-[![version](https://img.shields.io/badge/version-0.4.2-informational.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.4.3-informational.svg)](CHANGELOG.md)
 
 仓库：<https://github.com/Zhishulo/dsh-rea-powerpack> · npm：<https://www.npmjs.com/package/dsh-rea-powerpack>（源码、issue 与发行版都在这里）
 
@@ -82,24 +82,25 @@ REA_POWERPACK_HOME=/tmp/rea-empty node dev/verify-mcp.mjs --launcher "<repo>/lib
 ## 安装
 
 `0.3.0` 起面向 DSH 0.3.0-rc.2 及更高的 0.3 版本，`0.4.0` 起同时支持 DSH 0.4.0-rc.1 及更高的
-0.4 版本（已在 DSH 0.3.0-rc.5 与 0.4.0-rc.1 上验证），peer 范围为
-`>=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`；DSH 0.3.0-rc.1 请继续使用 `0.2.0`，
+0.4 版本（本版核对 DSH latest/next 0.4.0-rc.2 与 alpha 0.4.1-alpha.2，含真实 Cordis Loader 集成回归），peer 范围为
+`>=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0 || 0.4.1-alpha.2`；DSH 0.3.0-rc.1 请继续使用 `0.2.0`，
 更旧的 DSH 请继续使用 `0.1.9`。
 插件要求 **Node >= 22.19.0**（REA 自身要求），DSH 桌面版 / web / tui 均可。
 DSH 0.3 宿主自身要求 Node **24.22.3+（24.x）或 26.13.1+（26.x）**，请按宿主要求准备运行时。
 
 > **发布状态**：已发布到 npm —— <https://www.npmjs.com/package/dsh-rea-powerpack>
-> （首版 `0.1.3`，当前 `0.4.2`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免，`0.1.8` 对齐宿主的严格豁免校验并适配 REA 6.10 的能力分组，`0.1.9` 修 CI 门禁（无语义变更），`0.2.0` 适配 DSH 0.3.0-rc.1 的设置分区与 MCP 启动超时，`0.2.1` 将最低运行时对齐到 DSH 0.3.0-rc.2，`0.2.2` 适配 DSH 0.3.0-rc.5 并修正升级修复命令，`0.3.0` 支持手动指定引擎路径与编辑 `engineRoot`，`0.3.1` 同步上游 MITNC-1.0 许可且无运行时代码变更，`0.4.0` 适配 DSH 0.4.0-rc.1 并扩展 peer 范围且无运行时代码变更；`0.4.1` 修复兼容诊断误报与第三方版本建议（issue #2）；`0.4.2` 修复托管安装与 POSIX 手动导入（PR #3））。
+> （首版 `0.1.3`，当前 `0.4.3`；`0.1.5` 适配 DSH 0.2.2 的插件兼容性预检，`0.1.6` 修复真宿主上的兼容性审计取值，`0.1.7` 适配 0.2.2-rc.5 的兼容性豁免，`0.1.8` 对齐宿主的严格豁免校验并适配 REA 6.10 的能力分组，`0.1.9` 修 CI 门禁（无语义变更），`0.2.0` 适配 DSH 0.3.0-rc.1 的设置分区与 MCP 启动超时，`0.2.1` 将最低运行时对齐到 DSH 0.3.0-rc.2，`0.2.2` 适配 DSH 0.3.0-rc.5 并修正升级修复命令，`0.3.0` 支持手动指定引擎路径与编辑 `engineRoot`，`0.3.1` 同步上游 MITNC-1.0 许可且无运行时代码变更，`0.4.0` 适配 DSH 0.4.0-rc.1 并扩展 peer 范围且无运行时代码变更；`0.4.1` 修复兼容诊断误报与第三方版本建议（issue #2）；`0.4.2` 修复托管安装与 POSIX 手动导入（PR #3）；`0.4.3` 适配 DSH 0.4.0-rc.2 / 0.4.1-alpha.2 与 Cordis 新生命周期）。
 
-**DSH 0.3.0-rc.2 及更高的兼容版本用户请安装 `0.4.2` 或更高版本。** 升级到 DSH 0.4.0-rc.1 后若
+**DSH 0.3.0-rc.2 及更高的兼容版本用户请安装 `0.4.3` 或更高版本。** 升级到 DSH 0.4.0-rc.2 或 0.4.1-alpha.2 后若
 `mcp__rea__*` 消失，通常是 profile 里的官方依赖还钉在旧 rc（如 `0.3.0-rc.5`）：按
 [故障排查](docs/TROUBLESHOOTING.md#0-升级-dsh-之后mcp__rea-工具全部消失)把 `@deepseek-ai/dsh-*`
-对齐到当前运行时（`0.4.0-rc.1`）；同时把带 DSH 兼容声明的第三方 bundle 升到兼容 0.4 的版本
-（如 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0`）。`0.2.2` 生成的修复命令已自带
+对齐到当前运行时（例如 `0.4.0-rc.2` 或 `0.4.1-alpha.2`）；同时把带 DSH 兼容声明的第三方 bundle 升到兼容 0.4 的版本
+（第三方版本需按各自上游兼容声明核验）。`0.2.2` 生成的修复命令已自带
 `--config.auto-install-peers=false`。设置卡片仍在 `settings.section` 分区，MCP 启动/调用超时仍为
 15 分钟；无需版本豁免，更新后重启 DSH。
 `0.3.0` 新增手动指定引擎路径（见 [docs/ENGINES.md](docs/ENGINES.md#5-手动指定引擎路径与引擎目录)），
 面向把引擎装在非默认位置（例如 D 盘）的用户。
+`0.4.3` 适配 DSH 最新 RC 与 alpha；热重载只有新的 MCP fiber 已就绪才报告成功，未就绪提示重启。
 `0.4.2` 修复无探针引擎的安装验证、ZIP 二进制路径、安装探针环境及 POSIX 无后缀可执行文件的手动导入（PR #3）；不改变 DSH peer 范围或 Windows 不支持的引擎限制。
 `0.4.1` 修复预设禁用误报与第三方升级命令。原兼容性规则和精确豁免保持不变。
 `0.4.0` 仅扩展 DSH peer 范围到 0.4.0-rc.1+ 并同步测试与文档，无运行时代码变化；`0.3.1` 仅同步上游

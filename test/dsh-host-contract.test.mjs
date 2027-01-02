@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { evaluateCompat } from '../lib/compat.js';
+import { evaluateCompat, satisfies } from '../lib/compat.js';
 import { profileDir, readService } from '../lib/reload.js';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const manifest = JSON.parse(read('package.json'));
 
-test('DSH host contract: 0.3.0-rc.2 through 0.4.0 are supported without a version exemption', () => {
-  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.4.0-rc.1', '0.4.0']) {
+test('DSH host contract: 0.3.0-rc.2 through 0.4.1-alpha.2 are supported without a version exemption', () => {
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.4.1-alpha.2']) {
     const result = evaluateCompat(manifest, version);
     assert.equal(result.ok, true, version + ' ' + JSON.stringify(result.requirements));
     assert.deepEqual(result.requirements, {}, version + ' satisfies the peer range directly');
@@ -16,7 +16,7 @@ test('DSH host contract: 0.3.0-rc.2 through 0.4.0 are supported without a versio
 });
 
 test('DSH host contract: the peer range covers 0.3 and 0.4 and excludes other hosts', () => {
-  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.3.0', '0.4.0-rc.1', '0.4.0']) {
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.3.0', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.4.1-alpha.2']) {
     assert.equal(evaluateCompat(manifest, version).ok, true, version);
   }
   for (const version of ['0.1.9', '0.2.2-rc.5', '0.3.0-rc.1', '0.4.0-alpha.1', '0.4.0-beta.1', '0.5.0-rc.1', '0.5.0']) {
@@ -54,4 +54,14 @@ test('DSH host contract: readService supports Cordis contexts and plain fixtures
   assert.equal(readService({ loader, profileContext }, 'loader'), loader);
   assert.equal(readService({ get: () => undefined }, 'profileContext'), undefined);
   assert.equal(profileDir({ get: (name) => name === 'profileContext' ? profileContext : undefined }), 'C:\\profile');
+});
+
+test('DSH host contract: npm peer resolution explicitly admits current alpha without broad prerelease opt-in', () => {
+  const range = manifest.peerDependencies['@deepseek-ai/dsh'];
+  for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.4.1-alpha.2']) {
+    assert.equal(satisfies(version, range, { includePrerelease: false }), true, version);
+  }
+  for (const version of ['0.4.0-alpha.3', '0.4.1-alpha.1', '0.4.1-alpha.3', '0.5.0-rc.1']) {
+    assert.equal(satisfies(version, range, { includePrerelease: false }), false, version);
+  }
 });

@@ -5,7 +5,7 @@
 
 ## 0. 升级 DSH 之后：`mcp__rea__*` 工具全部消失
 
-**症状**：DSH 升级（例如 `0.3.0-rc.5` → `0.4.0-rc.1`）并重启后，模型侧 `mcp__rea__*`
+**症状**：DSH 升级（例如 `0.3.0-rc.5` → `0.4.0-rc.2`）并重启后，模型侧 `mcp__rea__*`
 工具全部消失；卡片本身还能打开，但「维护 → MCP 行」显示缺失或被禁用，
 `GET /rea-powerpack/state` 里 `mcp.disabled` 为 `true`、`compat.ok` 为 `false`。
 DSH 日志里通常没有任何报错——**这一行是被静默禁用的**。
@@ -39,9 +39,9 @@ MCP 行）禁用，而不是让它加载失败。典型情形：DSH 升了，但
 ```powershell
 cd "%USERPROFILE%\.dsh\profiles\<profile>"
 pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDATA%\pnpm\store\v11" `
-   @deepseek-ai/dsh-mcp-client@0.4.0-rc.1 `
-   @deepseek-ai/dsh-computer-use@0.4.0-rc.1 `
-   @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.4.0-rc.1
+   @deepseek-ai/dsh-mcp-client@0.4.0-rc.2 `
+   @deepseek-ai/dsh-computer-use@0.4.0-rc.2 `
+   @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.4.0-rc.2
 ```
 
 要点：
@@ -55,11 +55,11 @@ pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDA
   `issues[].remedy` 已自带这个参数；旧版 remedy 若缺少它，请按上面的命令补上。
 - 版本号写**精确版本**（`--save-exact`），不要 `^`、不要 `latest`：预检比的是精确版本。
   实际要升哪些官方包，以横幅或 `/compat` 中提供命令的 `issues[]` 为准；上例是三个常见依赖，
-   官方包版本号取 `/compat` 里的 `runtime`（示例是 `0.4.0-rc.1`）。`0.4.0-rc.1` 在 npm 上位于
-   `next` tag，必须写精确版本，不要用 `latest`。
+   官方包版本号取 `/compat` 里的 `runtime`（示例是 `0.4.0-rc.2`）。`0.4.0-rc.2` 在 npm 上位于
+   `latest` / `next` tag；预览版 0.4.1-alpha.2 在 `alpha` tag，仍须按实际 runtime 写精确版本。
 - **第三方 bundle 也要兼容 0.4**：dshmarket、dsh-chat-import 等带 DSH 兼容声明的 bundle 旧版会在
   预检阶段被整包跳过（例如 `dshmarket@1.88.1`、`dsh-chat-import@0.26.10`），请升到兼容版本
-  （实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0`）。第三方包的版本独立于 DSH；
+  （旧 DSH 0.4.0-rc.1 曾实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0`，新版需另行核验）。第三方包的版本独立于 DSH；
   `issues[].remedy: null` 表示本次审计没有核实兼容版本，不代表上游一定没有发布。
   请查上游兼容声明；已豁免的包在接受风险的前提下可以暂时保留精确豁免，等待适配。
 - 命令不硬编码 registry，pnpm 会沿用 profile 目录下 `.npmrc` 的配置（例如本机指向镜像）；

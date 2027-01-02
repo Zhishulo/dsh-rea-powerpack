@@ -168,17 +168,17 @@ DSH 运行时升级后，插件写进 profile 的两行（`dsh-rea-powerpack` �
 
    ```powershell
    pnpm add --save-exact --config.auto-install-peers=false --store-dir "%LOCALAPPDATA%\pnpm\store\v11" `
-      @deepseek-ai/dsh-mcp-client@0.4.0-rc.1 `
-      @deepseek-ai/dsh-computer-use@0.4.0-rc.1 `
-      @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.4.0-rc.1
+      @deepseek-ai/dsh-mcp-client@0.4.0-rc.2 `
+      @deepseek-ai/dsh-computer-use@0.4.0-rc.2 `
+      @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.4.0-rc.2
    ```
 
     `--config.auto-install-peers=false` 防止 pnpm 尝试安装宿主已提供的 DSH peer；
     漏 `--store-dir` 会报 `ERR_PNPM_UNEXPECTED_STORE`；版本号要精确，不要 `^`/`latest`。
-    上例针对 DSH `0.4.0-rc.1`（npm 上在 `next` tag，必须写精确版本，不要用 `latest`），实际版本号取
+    上例针对 DSH `0.4.0-rc.2`（npm `latest` / `next`，预览版 0.4.1-alpha.2 在 `alpha`；必须写精确版本），实际版本号取
     `/compat` 的 `runtime`；只安装 profile 中存在的旧包即可。带 DSH 兼容声明的第三方 bundle
     （如 `dshmarket`、`dsh-chat-import`）也要升到兼容 0.4 的版本，否则整个 bundle 会被预检跳过
-    （实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0` 可用）。
+    （旧 DSH 0.4.0-rc.1 曾实测 `dshmarket@1.89.1`、`dsh-chat-import@0.27.0`，新版需另行核验）。
     命令不硬编码 registry，默认沿用 profile 的 `.npmrc`。第三方包不套用 DSH 版本号；
     `issues[].remedy: null` 表示尚未核实可用兼容版本，请查上游声明；已精确豁免的包可以在接受风险时等待适配。
 3. **热恢复并复验**：先试 `curl.exe -s -X POST "http://127.0.0.1:54329/rea-powerpack/reload"`，
